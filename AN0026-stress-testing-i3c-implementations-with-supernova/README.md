@@ -1,0 +1,26 @@
+# AN0026: Using Binho Supernova as an I3C target for stress-testing I3C implementations
+
+Revision 1.0. Measured on firmware 4.7.2 with two Supernovas on one
+I3C bus, at 5 and 12.5 MHz.
+
+Five tests where the target does something legal but unusual: IBI floods, Hot-Join storms, MRL/MWL
+changed every round, reads ended early by the target, and transfers at the maximum lengths.
+
+## Contents
+
+| File | Description |
+|---|---|
+| `AN0026.md` | The application note, in Markdown |
+| `AN0026.pdf` | The note as a PDF |
+| `AN0026.<lang>.md`, `AN0026.<lang>.pdf` | Translations: `zh-Hans`, `zh-Hant`, `ja`, `ko` |
+| `AN0026-assets.zip` | The note, `assets/i3c_controller_stress.py`, `assets/i3c_target_emu.py` and `assets/LICENSE` |
+| `assets/i3c_controller_stress.py` | Runs the five stress tests |
+| `assets/i3c_target_emu.py` | Target setup used by the stress script (AN0023) |
+| `assets/LICENSE` | MIT license covering the example code |
+
+## Quick start
+
+```
+pip install --upgrade pycosmicsdk
+python assets/i3c_controller_stress.py --controller <serial> --target <serial> --rate 12.5 ibi-flood --rounds 1000
+```
