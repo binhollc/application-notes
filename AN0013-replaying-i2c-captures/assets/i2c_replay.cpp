@@ -413,7 +413,11 @@ class Bus {
               << info.fwVersion << ", bus " << static_cast<int>(bus_) << " at "
               << frequencyHz_ << " Hz\n";
 
-    const uint16_t voltageStatus = device_->i2cSetBusVoltage(voltageMv_, false);
+    uint16_t voltageStatus = device_->i2cSetBusVoltage(voltageMv_, false);
+    if (voltageStatus == FW_EXTERNAL_VOLTAGE_DETECTED) {
+      // Already powered, e.g. by an armed Binho target: run from that supply.
+      voltageStatus = device_->i2cUseExternalVoltage(false);
+    }
     if (voltageStatus != SUCCESS) {
       throw ReplayError("i2cSetBusVoltage: " + statusName(voltageStatus));
     }
