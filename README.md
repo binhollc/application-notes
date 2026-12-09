@@ -34,6 +34,8 @@ Every note is published in three places:
 | [AN0017](AN0017-vd55g1-camera-over-i3c/) | Streaming images from an STMicroelectronics VD55G1 over I3C with the Binho Supernova | 1.1 | [PDF](https://cdn.binho.io/application-notes/AN0017/AN0017.pdf) · [ZIP](https://cdn.binho.io/application-notes/AN0017/AN0017-assets.zip) |
 | [AN0018](AN0018-smbus-to-i3c-daa/) | Moving a bus from SMBus at 3.3 V to I3C at 1.8 V with the Binho Supernova | 1.0 | [PDF](https://cdn.binho.io/application-notes/AN0018/AN0018.pdf) · [ZIP](https://cdn.binho.io/application-notes/AN0018/AN0018-assets.zip) |
 | [AN0019](AN0019-cmis-i3c-target-on-dspic33ak/) | Building a CMIS I3C target on a Microchip dsPIC33AK and testing it with the Binho Supernova | 1.0 | [PDF](https://cdn.binho.io/application-notes/AN0019/AN0019.pdf) · [ZIP](https://cdn.binho.io/application-notes/AN0019/AN0019-assets.zip) |
+| [AN0023](AN0023-emulating-an-i3c-target-with-supernova/) | Emulating an I3C target with a Binho Supernova | 1.0 | [PDF](https://cdn.binho.io/application-notes/AN0023/AN0023.pdf) · [ZIP](https://cdn.binho.io/application-notes/AN0023/AN0023-assets.zip) |
+| [AN0026](AN0026-stress-testing-i3c-implementations-with-supernova/) | Using Binho Supernova as an I3C target for stress-testing I3C implementations | 1.0 | [PDF](https://cdn.binho.io/application-notes/AN0026/AN0026.pdf) · [ZIP](https://cdn.binho.io/application-notes/AN0026/AN0026-assets.zip) |
 
 A note at revision 0.x is a draft: it is under internal review and is not published. A
 draft may carry a PDF in its folder so it can be read on paper, but that PDF is not the
