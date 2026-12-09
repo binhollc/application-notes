@@ -332,7 +332,14 @@ class Bus:
         self._device = self.p.Device.open(serial=self.serial)
         self.info = self._device.info
         self.i2c = self._device.i2c(bus=self._bus)
-        self.i2c.set_voltage(voltage_mv=self.voltage_mv)
+        try:
+            self.i2c.set_voltage(voltage_mv=self.voltage_mv)
+        except Exception as exc:
+            # The bus is already powered, e.g. by an armed Binho target:
+            # firmware 4.6 and later refuse to switch our rail on over it.
+            if getattr(getattr(exc, "status_code", None), "name", None) != "FW_EXTERNAL_VOLTAGE_DETECTED":
+                raise
+            self.i2c.use_external_voltage()
         # bring_up, not initialize: initialize is not idempotent, and an
         # interface that is already up keeps its OLD pull-up without saying so.
         result = self.i2c.bring_up(frequency_hz=self.frequency_hz, pull_up=self.pull_up)
