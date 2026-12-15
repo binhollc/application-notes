@@ -35,6 +35,7 @@ Every note is published in three places:
 | [AN0018](AN0018-smbus-to-i3c-daa/) | Moving a bus from SMBus at 3.3 V to I3C at 1.8 V with the Binho Supernova | 1.0 | [PDF](https://cdn.binho.io/application-notes/AN0018/AN0018.pdf) · [ZIP](https://cdn.binho.io/application-notes/AN0018/AN0018-assets.zip) |
 | [AN0019](AN0019-cmis-i3c-target-on-dspic33ak/) | Building a CMIS I3C target on a Microchip dsPIC33AK and testing it with the Binho Supernova | 1.0 | [PDF](https://cdn.binho.io/application-notes/AN0019/AN0019.pdf) · [ZIP](https://cdn.binho.io/application-notes/AN0019/AN0019-assets.zip) |
 | [AN0025](AN0025-legacy-i2c-clock-stretching-on-an-i3c-bus/) | Analyzing the consequences of legacy I2C clock stretching on an I3C bus | 1.0 | [PDF](https://cdn.binho.io/application-notes/AN0025/AN0025.pdf) · [ZIP](https://cdn.binho.io/application-notes/AN0025/AN0025-assets.zip) |
+| [AN0029](AN0029-nxp-p3t1755-temperature-sensor-over-i3c/) | Interfacing the NXP P3T1755 temperature sensor over I3C with the Binho Supernova | 1.0 | [PDF](https://cdn.binho.io/application-notes/AN0029/AN0029.pdf) · [ZIP](https://cdn.binho.io/application-notes/AN0029/AN0029-assets.zip) |
 
 A note at revision 0.x is a draft: it is under internal review and is not published. A
 draft may carry a PDF in its folder so it can be read on paper, but that PDF is not the
