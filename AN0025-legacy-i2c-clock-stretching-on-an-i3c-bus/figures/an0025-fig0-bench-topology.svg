@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 300" width="640" height="300"
+     font-family="Inter, 'Segoe UI', system-ui, Arial, sans-serif">
+
+  <rect x="0" y="0" width="640" height="300" fill="#FFFFFF"/>
+
+  <!-- devices -->
+  <rect x="20" y="20" width="128" height="62" rx="4" fill="#F3F6FB" stroke="#C7D2E4"/>
+  <text x="84" y="40" text-anchor="middle" font-size="10" font-weight="600" fill="#111827">Supernova</text>
+  <text x="84" y="55" text-anchor="middle" font-size="9.5" fill="#111827">I3C controller</text>
+  <text x="84" y="69" text-anchor="middle" font-size="9" fill="#6B7280">I3C HV port, 3.3 V rail</text>
+
+  <rect x="168" y="20" width="128" height="62" rx="4" fill="#F3F6FB" stroke="#C7D2E4"/>
+  <text x="232" y="40" text-anchor="middle" font-size="10" font-weight="600" fill="#111827">Supernova</text>
+  <text x="232" y="55" text-anchor="middle" font-size="9.5" fill="#111827">I3C target</text>
+  <text x="232" y="69" text-anchor="middle" font-size="9" fill="#6B7280">dynamic address 0x08</text>
+
+  <rect x="316" y="20" width="140" height="62" rx="4" fill="#FDECEC" stroke="#E9BEBE"/>
+  <text x="386" y="40" text-anchor="middle" font-size="10" font-weight="600" fill="#111827">PIC18F16Q20</text>
+  <text x="386" y="55" text-anchor="middle" font-size="9.5" fill="#111827">legacy I2C target, 0x2A</text>
+  <text x="386" y="69" text-anchor="middle" font-size="9" fill="#7F1D1D">stretches SCL; RC0/RC1</text>
+
+  <rect x="476" y="20" width="144" height="62" rx="4" fill="#EAF3EC" stroke="#B7D8BF"/>
+  <text x="548" y="40" text-anchor="middle" font-size="10" font-weight="600" fill="#111827">Pulsar, I2C bus A</text>
+  <text x="548" y="55" text-anchor="middle" font-size="9.5" fill="#111827">2.2 kOhm pull-ups to 3.3 V</text>
+  <text x="548" y="69" text-anchor="middle" font-size="9" fill="#6B7280">left idle, no transfers</text>
+
+  <!-- bus lines -->
+  <path d="M20 130 L620 130" stroke="#1557F9" stroke-width="2"/>
+  <text x="20" y="124" font-size="9.5" font-weight="600" fill="#1557F9">SCL</text>
+  <path d="M20 160 L620 160" stroke="#111827" stroke-width="2"/>
+  <text x="20" y="154" font-size="9.5" font-weight="600" fill="#111827">SDA</text>
+  <path d="M20 190 L620 190" stroke="#9CA3AF" stroke-width="2"/>
+  <text x="20" y="184" font-size="9.5" font-weight="600" fill="#6B7280">GND (common)</text>
+
+  <!-- drops from each device: SCL, SDA, GND -->
+  <g stroke-width="1.2">
+    <path d="M74 82 L74 130" stroke="#1557F9"/><path d="M84 82 L84 160" stroke="#111827"/><path d="M94 82 L94 190" stroke="#9CA3AF"/>
+    <path d="M222 82 L222 130" stroke="#1557F9"/><path d="M232 82 L232 160" stroke="#111827"/><path d="M242 82 L242 190" stroke="#9CA3AF"/>
+    <path d="M376 82 L376 130" stroke="#1557F9"/><path d="M386 82 L386 160" stroke="#111827"/><path d="M396 82 L396 190" stroke="#9CA3AF"/>
+    <path d="M538 82 L538 130" stroke="#1557F9"/><path d="M548 82 L548 160" stroke="#111827"/><path d="M558 82 L558 190" stroke="#9CA3AF"/>
+  </g>
+  <g fill="#111827">
+    <circle cx="74" cy="130" r="2.6" fill="#1557F9"/><circle cx="84" cy="160" r="2.6"/><circle cx="94" cy="190" r="2.6" fill="#9CA3AF"/>
+    <circle cx="222" cy="130" r="2.6" fill="#1557F9"/><circle cx="232" cy="160" r="2.6"/><circle cx="242" cy="190" r="2.6" fill="#9CA3AF"/>
+    <circle cx="376" cy="130" r="2.6" fill="#1557F9"/><circle cx="386" cy="160" r="2.6"/><circle cx="396" cy="190" r="2.6" fill="#9CA3AF"/>
+    <circle cx="538" cy="130" r="2.6" fill="#1557F9"/><circle cx="548" cy="160" r="2.6"/><circle cx="558" cy="190" r="2.6" fill="#9CA3AF"/>
+  </g>
+
+  <!-- scope -->
+  <rect x="236" y="226" width="168" height="54" rx="4" fill="#FFF4E5" stroke="#EAD2A8"/>
+  <text x="320" y="246" text-anchor="middle" font-size="10" font-weight="600" fill="#111827">Oscilloscope, analog</text>
+  <text x="320" y="261" text-anchor="middle" font-size="9.5" fill="#111827">CH2 = SCL, CH1 = SDA</text>
+  <text x="320" y="273" text-anchor="middle" font-size="9" fill="#6B7280">10x probes, ground to GND</text>
+  <g stroke-width="1.2" stroke-dasharray="3 3">
+    <path d="M300 130 L300 226" stroke="#1557F9"/><path d="M320 160 L320 226" stroke="#111827"/><path d="M340 190 L340 226" stroke="#9CA3AF"/>
+  </g>
+  <circle cx="300" cy="130" r="2.6" fill="#1557F9"/><circle cx="320" cy="160" r="2.6" fill="#111827"/><circle cx="340" cy="190" r="2.6" fill="#9CA3AF"/>
+</svg>
