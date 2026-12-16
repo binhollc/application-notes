@@ -1,4 +1,4 @@
-# AN0026: Using Binho Supernova as an I3C target for stress-testing I3C implementations
+# AN0026: Stress-testing I3C controllers using the Binho Supernova as a programmable I3C target
 
 Revision 1.0. Measured on firmware 4.7.2 with two Supernovas on one
 I3C bus, at 5 and 12.5 MHz.

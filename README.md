@@ -36,7 +36,7 @@ Every note is published in three places:
 | [AN0019](AN0019-cmis-i3c-target-on-dspic33ak/) | Building a CMIS I3C target on a Microchip dsPIC33AK and testing it with the Binho Supernova | 1.0 | [PDF](https://cdn.binho.io/application-notes/AN0019/AN0019.pdf) · [ZIP](https://cdn.binho.io/application-notes/AN0019/AN0019-assets.zip) |
 | [AN0023](AN0023-emulating-an-i3c-target-with-supernova/) | Emulating an I3C target with a Binho Supernova | 1.0 | [PDF](https://cdn.binho.io/application-notes/AN0023/AN0023.pdf) · [ZIP](https://cdn.binho.io/application-notes/AN0023/AN0023-assets.zip) |
 | [AN0025](AN0025-legacy-i2c-clock-stretching-on-an-i3c-bus/) | Analyzing the consequences of legacy I2C clock stretching on an I3C bus | 1.0 | [PDF](https://cdn.binho.io/application-notes/AN0025/AN0025.pdf) · [ZIP](https://cdn.binho.io/application-notes/AN0025/AN0025-assets.zip) |
-| [AN0026](AN0026-stress-testing-i3c-implementations-with-supernova/) | Using Binho Supernova as an I3C target for stress-testing I3C implementations | 1.0 | [PDF](https://cdn.binho.io/application-notes/AN0026/AN0026.pdf) · [ZIP](https://cdn.binho.io/application-notes/AN0026/AN0026-assets.zip) |
+| [AN0026](AN0026-stress-testing-i3c-implementations-with-supernova/) | Stress-testing I3C controllers using the Binho Supernova as a programmable I3C target | 1.0 | [PDF](https://cdn.binho.io/application-notes/AN0026/AN0026.pdf) · [ZIP](https://cdn.binho.io/application-notes/AN0026/AN0026-assets.zip) |
 
 A note at revision 0.x is a draft: it is under internal review and is not published. A
 draft may carry a PDF in its folder so it can be read on paper, but that PDF is not the
