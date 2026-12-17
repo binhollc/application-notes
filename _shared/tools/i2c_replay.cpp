@@ -84,6 +84,16 @@ struct Transaction {
   const char* direction() const { return read ? "read" : "write"; }
 
   /**
+   * Is this phase's address byte a ten-bit header (11110xx, 0x78-0x7B)?
+   *
+   * The export formats every address as seven bits, so a ten-bit transfer
+   * shows up as a phase to 0x78-0x7B with the low address byte as data.
+   * Replaying it as a seven-bit transfer would put different traffic on the
+   * wire, so these phases are flagged and never replayed.
+   */
+  bool tenBit() const { return address >= 0x78 && address <= 0x7B; }
+
+  /**
    * Is this transaction's NAK just the controller ending a read?
    *
    * A controller acknowledges every byte of a read except the last, and NAKs
@@ -125,6 +135,7 @@ struct Transaction {
     }
     if (missingAck) out << "   [captured: missing ACK/NAK]";
     if (held) out << "   [repeated START, bus held]";
+    if (tenBit()) out << "   [ten-bit header: not replayed]";
     return out.str();
   }
 };
@@ -532,6 +543,14 @@ std::vector<Outcome> replay(Bus& bus, const std::vector<Transaction>& transactio
   double previousTime = 0.0;
 
   for (const Transaction& txn : transactions) {
+    if (txn.tenBit()) {
+      std::cerr << "skipped: " << txn.direction() << " 0x" << std::hex
+                << std::uppercase << static_cast<int>(txn.address) << std::dec
+                << std::fixed << std::setprecision(6) << " at " << txn.timeS
+                << "s is a ten-bit address header; ten-bit addressing is not "
+                   "supported\n";
+      continue;
+    }
     if (txn.addressNak && !options.includeCapturedNaks) continue;
 
     if (options.pace && havePreviousTime) {
@@ -743,6 +762,21 @@ int selfcheck() {
     ++checks;
   }
 
+  // A ten-bit write to 0x2A5: the analyzer shows the 11110 10 0 header as a
+  // seven-bit 0x7A and the low address byte 0xA5 as the first data byte. The
+  // parser flags it; replay skips every flagged phase.
+  {
+    auto t = parseText(h +
+                       "0.005000000,0,0x7A,0xA5,Write,ACK\n"
+                       "0.005095000,0,0x7A,0x01,Write,ACK\n"
+                       "0.020000000,0,0x50,0x02,Write,ACK\n");
+    CHECK(t.size() == 2, "ten-bit capture is two phases");
+    CHECK(t[0].tenBit() && !t[1].tenBit(), "only 0x7A is a ten-bit header");
+    CHECK(t[0].describe().find("ten-bit header") != std::string::npos,
+          "parse marks the ten-bit phase");
+    ++checks;
+  }
+
   std::cout << "i2c_replay " << TOOL_VERSION << " self-check: " << checks << "/"
             << checks << " OK\n";
   return 0;
@@ -811,9 +845,10 @@ int cmdParse(const Options& options) {
   const std::vector<Transaction> transactions =
       parseCapture(file, options.gapFactor, options.gapSeconds);
 
-  size_t writes = 0, reads = 0, refusals = 0, payload = 0, held = 0;
+  size_t writes = 0, reads = 0, refusals = 0, payload = 0, held = 0, tenBit = 0;
   for (const Transaction& txn : transactions) {
     txn.read ? ++reads : ++writes;
+    if (txn.tenBit()) ++tenBit;
     if (txn.refused()) ++refusals;
     if (txn.held) ++held;
     payload += txn.data.size();
@@ -823,6 +858,10 @@ int cmdParse(const Options& options) {
             << payload << " payload bytes, " << refusals
             << " refused in the capture, " << held
             << " held by a repeated START\n";
+  if (tenBit > 0) {
+    std::cout << tenBit
+              << " phase(s) carry a ten-bit address header; replay skips them\n";
+  }
   if (!transactions.empty()) {
     std::cout << std::fixed << std::setprecision(6) << "capture spans "
               << transactions.back().timeS - transactions.front().timeS
@@ -853,7 +892,10 @@ int cmdReplay(const Options& options) {
   const std::vector<Outcome> outcomes =
       replay(bus, transactions, options.replayOptions);
 
-  size_t aborted = 0, failed = 0, changed = 0;
+  size_t aborted = 0, failed = 0, changed = 0, tenBit = 0;
+  for (const Transaction& txn : transactions) {
+    if (txn.tenBit()) ++tenBit;
+  }
   for (const Outcome& outcome : outcomes) {
     std::cout << outcome.describe() << "\n";
     if (outcome.aborted()) {
@@ -865,7 +907,9 @@ int cmdReplay(const Options& options) {
   }
   std::cout << "\n" << outcomes.size() << " replayed, " << aborted
             << " aborted on a NAK, " << failed << " failed otherwise, "
-            << changed << " read(s) answered differently than the capture\n";
+            << changed << " read(s) answered differently than the capture";
+  if (tenBit > 0) std::cout << ", " << tenBit << " ten-bit phase(s) skipped";
+  std::cout << "\n";
   if (aborted > 0) {
     std::cout << "A NAK ends its own transaction at the byte the target "
                  "refused. The adapter reports which of the two refusals it "
