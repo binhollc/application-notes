@@ -23,20 +23,21 @@ A CMIS module answers at address 0x50 on every transport, because the I2CMCI
 control byte A0h shifted right by one is 0x50 and no CMIS revision provides for
 address strapping.
 
-Requires the binhosupernova package for a Supernova, or binhopulsar for a
-Pulsar. The Pulsar has no I3C interface, so --transport i3c needs a Supernova.
+Requires pycosmicsdk, for either adapter. The Pulsar has no I3C interface, so
+--transport i3c needs a Supernova.
 The selfcheck and budget commands need neither an adapter nor a module.
 """
 
 import argparse
 import math
 import queue
+import re
 import statistics
 import struct
 import sys
 import time
 
-TOOL_VERSION = "1.1"
+TOOL_VERSION = "1.2"
 
 CMIS_ADDRESS = 0x50
 
@@ -224,41 +225,96 @@ class Ral:
 
 
 # --------------------------------------------------------------------------
-# Adapters
+# Adapter
 #
-# One class per Binho adapter, hiding the differences between the two SDKs.
-# They are not drop-in compatible: the Pulsar I2C calls take a bus selector
-# that the Supernova calls do not, and each SDK ships its own enums.
+# One class for both Binho adapters, over pycosmicsdk. The Supernova drives
+# I3C, I2C and SPI; the Pulsar drives I2C on bus A or B, and SPI.
 # --------------------------------------------------------------------------
 
+def _sdk():
+    """Import pycosmicsdk, with a readable message when it is missing."""
+    try:
+        import pycosmicsdk
+    except ImportError:
+        raise CmisError("pycosmicsdk is not installed.\n"
+                        "    pip install pycosmicsdk\n"
+                        "selfcheck and budget do not need it.") from None
+    return pycosmicsdk
+
+
+def _status_name(exc):
+    return getattr(getattr(exc, "status_code", None), "name", None)
+
+
+def push_pull_name(name):
+    """Translate a binhosupernova push-pull rate name to pycosmicsdk's spelling.
+
+    binhosupernova put the duty cycle last, PUSH_PULL_2_5_MHZ_25_DC, and
+    pycosmicsdk puts it after DC, PUSH_PULL_2_5_MHZ_DC_25. Both spellings are
+    accepted so the command lines in AN0009 and AN0011 keep working.
+    """
+    m = re.fullmatch(r"(PUSH_PULL_[0-9_]+_[MK]HZ)_([0-9_]+)_DC", name)
+    return f"{m.group(1)}_DC_{m.group(2)}" if m else name
+
+
+# binhosupernova spelled the drive strengths FAST_MODE and STANDARD_MODE.
+DRIVE_NAMES = {"FAST_MODE": "FAST", "STANDARD_MODE": "STANDARD"}
+
+
+def pull_up_ohms(name):
+    """OHM_150 is 150, KOHM_2_2 is 2200; None for DISABLE or anything else."""
+    unit, _, number = name.partition("_")
+    scale = {"OHM": 1, "KOHM": 1000}.get(unit)
+    try:
+        return float(number.replace("_", ".")) * scale if scale else None
+    except ValueError:
+        return None
+
+
 class Adapter:
-    """Common interface to a Binho USB host adapter."""
+    """A Binho USB host adapter, opened through pycosmicsdk."""
 
-    kind = "adapter"
-    buses = ()
-
-    def __init__(self, serial=None, verbose=False):
+    def __init__(self, serial=None, verbose=False, model=None, i2c_bus="A"):
+        self.S = _sdk()
         self.serial = serial
         self.verbose = verbose
+        self.model = model                      # "supernova", "pulsar" or None
+        self.i2c_bus = i2c_bus.upper()
         self.device = None
-        self._responses = queue.Queue()
+        self.kind = model or "adapter"
         self._ibis = queue.Queue()
-        self._next_id = 0
-        self._opened = False
+        self._ibi_subscription = None
+
+    @property
+    def buses(self):
+        return ("i3c", "i2c", "spi") if self.kind == "supernova" else ("i2c", "spi")
 
     def open(self):
-        result = self.device.open(serial=self.serial)
-        if result.get("opcode") != 0:
-            raise CmisError(f"could not open {self.kind}: {result.get('message')}")
-        self._opened = True
-        result = self.device.onEvent(self._on_event)
-        if result.get("opcode") != 0:
-            raise CmisError(f"could not register callback: {result.get('message')}")
+        if self.device is not None:
+            return                    # open_adapter opened it; `with` reaches here again
+        S = self.S
+        # Device.open takes a serial or a model, not both. A serial has to be
+        # the full one: a prefix does not match.
+        if self.serial:
+            kwargs = {"serial": self.serial}
+        elif self.model:
+            kwargs = {"model": getattr(S.DeviceModel, self.model.upper())}
+        else:
+            kwargs = {}
+        self.device = self._do("Device.open", S.Device.open, **kwargs)
+        found = self.device.model.name.lower()
+        if self.model and found != self.model:
+            self.close()
+            raise CmisError(f"the adapter opened is a {found}, not a {self.model}")
+        self.kind = found
+        # Must return promptly: the SDK calls this on its dispatcher thread.
+        self._ibi_subscription = self.device.subscribe(
+            S.I3cIbiNotification, self._ibis.put)
 
     def close(self):
-        if self._opened:
+        if self.device is not None:
             self.device.close()
-            self._opened = False
+            self.device = None
 
     def __enter__(self):
         self.open()
@@ -268,41 +324,35 @@ class Adapter:
         self.close()
         return False
 
-    def _on_event(self, response, system_message):
-        # Must return promptly: the SDK calls this from its receive path.
-        if response is None:
-            return
-        if isinstance(response, dict) and response.get("id") == 0:
-            self._ibis.put(response)
-        else:
-            self._responses.put(response)
+    def _do(self, what, fn, *args, **kwargs):
+        """Run one SDK call, turning an SDK error into a readable CmisError."""
+        try:
+            result = fn(*args, **kwargs)
+        except self.S.CosmicError as exc:
+            raise CmisError(f"{what} failed: {exc}") from None
+        if self.verbose:
+            print(f"    <- {what}: {result!r}")
+        return result
 
-    def call(self, method, *args, timeout=5.0, allowed_results=(), **kwargs):
-        """Invoke an SDK method and block for the response with a matching id."""
-        self._next_id = (self._next_id % 65534) + 1
-        request_id = self._next_id
+    def _power(self, iface, voltage_mv=3300):
+        """Drive the rail, or use the one already there.
 
-        submission = method(request_id, *args, **kwargs)
-        if submission.get("opcode") != 0:
-            raise CmisError(f"{method.__name__} rejected: {submission.get('message')}")
+        Firmware 4.7.0 and later refuse to drive a rail another source already
+        powers, and leave it off. That is the board supplying its own, so
+        measure it instead of fighting it.
+        """
+        try:
+            iface.set_voltage(voltage_mv)
+        except self.S.CosmicError as exc:
+            if _status_name(exc) != "FW_EXTERNAL_VOLTAGE_DETECTED":
+                raise CmisError(f"set_voltage failed: {exc}") from None
+            self._do("use_external_voltage", iface.use_external_voltage)
 
-        deadline = time.monotonic() + timeout
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise CmisError(f"{method.__name__}: timed out waiting for a response")
-            try:
-                response = self._responses.get(timeout=min(remaining, 0.25))
-            except queue.Empty:
-                continue
-            if response.get("id") != request_id:
-                continue                      # stale response from a timed-out request
-            if self.verbose:
-                print(f"    <- {response}")
-            result = response.get("result")
-            if result not in (None, "SUCCESS") and result not in allowed_results:
-                raise CmisError(f"{method.__name__} failed: {result}")
-            return response
+    @staticmethod
+    def _warn_if_refused(result):
+        if not result.settings_applied:
+            print(f"warning: the adapter kept its previous settings ({result.refusal})",
+                  file=sys.stderr)
 
     def wait_ibi(self, timeout=3.0):
         try:
@@ -317,111 +367,82 @@ class Adapter:
             except queue.Empty:
                 return
 
-    # -- SPI, identical across both SDKs -----------------------------------
-
-    def _spi_definitions(self):
-        raise NotImplementedError
-
-    def spi_init(self, frequency_hz, mode=0, chip_select=0):
-        d = self._spi_definitions()
-        self.call(self.device.setI2cSpiUartGpioVoltage, 3300)
-        args = (d.SpiControllerBitOrder.MSB,
-                getattr(d.SpiControllerMode, f"MODE_{mode}"),
-                d.SpiControllerDataWidth._8_BITS_DATA,
-                getattr(d.SpiControllerChipSelect, f"CHIP_SELECT_{chip_select}"),
-                d.SpiControllerChipSelectPolarity.ACTIVE_LOW,
-                frequency_hz)
-        response = self.call(self.device.spiControllerInit, *args,
-                             allowed_results=("INTERFACE_ALREADY_INITIALIZED",))
-        # An interface that is already up ignores the settings passed to init, so
-        # they have to be applied again through SetParameters.
-        if response.get("result") != "SUCCESS":
-            self.call(self.device.spiControllerSetParameters, *args)
-
-    def spi_transfer(self, payload):
-        payload = list(payload)
-        response = self.call(self.device.spiControllerTransfer,
-                             len(payload), payload, timeout=15.0)
-        for key in ("payload", "data", "rx", "received"):
-            value = response.get(key)
-            if isinstance(value, (list, tuple)):
-                return list(value)
-        raise CmisError(f"no payload in the SPI response: {response}")
-
-
-class SupernovaAdapter(Adapter):
-    """Binho Supernova. Drives I3C, I2C and SPI."""
-
-    kind = "supernova"
-    buses = ("i3c", "i2c", "spi")
-
-    def __init__(self, serial=None, verbose=False):
-        super().__init__(serial, verbose)
-        from binhosupernova.supernova import Supernova
-        from binhosupernova.commands.i2c.definitions import I2cPullUpResistorsValue
-        self.device = Supernova()
-        self._PullUps = I2cPullUpResistorsValue
-
-    def _spi_definitions(self):
-        import binhosupernova.commands.spi.definitions as d
-        return d
+    # -- I2C ---------------------------------------------------------------
 
     def i2c_init(self, frequency_hz, pullup_ohms):
-        self.call(self.device.setI2cSpiUartGpioVoltage, 3300)
-        pull = _nearest_pullup(self._PullUps, pullup_ohms)
-        response = self.call(self.device.i2cControllerInit, frequency_hz, pull,
-                             allowed_results=("INTERFACE_ALREADY_INITIALIZED",))
-        if response.get("result") != "SUCCESS":
-            self.call(self.device.i2cControllerSetParameters, frequency_hz, pull)
+        S = self.S
+        try:
+            bus = getattr(S.I2cBus, self.i2c_bus)
+        except AttributeError:
+            raise CmisError(f"unknown I2C bus '{self.i2c_bus}', use A or B") from None
+        self.i2c = self._do("i2c", self.device.i2c, bus=bus)
+        self._power(self.i2c)
+        pull = _nearest_pullup(self.device.capabilities.i2c_pull_ups, pullup_ohms)
+        # bring_up, not initialize: an interface that is already up refuses a
+        # second initialize, and bring_up reconfigures it instead.
+        self._warn_if_refused(self._do("i2c.bring_up", self.i2c.bring_up,
+                                       frequency_hz=frequency_hz, pull_up=pull))
 
     def i2c_write(self, address, subaddress, data):
-        self.call(self.device.i2cControllerWrite, address, list(subaddress), list(data))
+        self._do("i2c.write", self.i2c.write, address, bytes(data),
+                 subaddress=bytes(subaddress))
 
     def i2c_read(self, address, subaddress, length):
-        r = self.call(self.device.i2cControllerRead, address, length, list(subaddress))
-        return bytes(r.get("payload") or b"")
+        return bytes(self._do("i2c.read", self.i2c.read, address, length,
+                              subaddress=bytes(subaddress)))
 
     def i2c_scan(self):
-        return _scan_addresses(self.call(self.device.i2cControllerScanBus, timeout=10.0))
+        # An empty bus is an empty list here, not an error.
+        return [int(a) for a in self._do("i2c.scan", self.i2c.scan).addresses_7bit]
 
-    # -- I3C, Supernova only ------------------------------------------------
+    # -- SPI ---------------------------------------------------------------
+
+    def spi_init(self, frequency_hz, mode=0, chip_select=0):
+        S = self.S
+        self.spi = self._do("spi", self.device.spi)
+        self._power(self.spi)
+        self._warn_if_refused(self._do(
+            "spi.bring_up", self.spi.bring_up,
+            bit_order=S.SpiBitOrder.MSB,
+            mode=getattr(S.SpiMode, f"MODE_{mode}"),
+            data_width=S.SpiDataWidth.BITS_8,
+            chip_select=getattr(S.SpiChipSelect, f"CS_{chip_select}"),
+            chip_select_polarity=S.SpiChipSelectPolarity.ACTIVE_LOW,
+            frequency_hz=frequency_hz))
+
+    def spi_transfer(self, payload):
+        return list(self._do("spi.transfer", self.spi.transfer, bytes(payload)))
+
+    # -- I3C, Supernova only -----------------------------------------------
 
     def i3c_init(self, push_pull, open_drain, drive, voltage_mv=3300):
-        from binhosupernova.commands.i3c.definitions import (
-            I3cPushPullTransferRate, I3cOpenDrainTransferRate, I2cTransferRate,
-            I3cDriveStrength)
+        S = self.S
         try:
-            rates = (getattr(I3cPushPullTransferRate, push_pull),
-                     getattr(I3cOpenDrainTransferRate, open_drain),
-                     I2cTransferRate._400KHz,
-                     getattr(I3cDriveStrength, drive))
+            rates = {
+                "push_pull_rate": getattr(S.I3cPushPullRate, push_pull_name(push_pull)),
+                "open_drain_rate": getattr(S.I3cOpenDrainRate, open_drain),
+                "i2c_open_drain_rate": S.I2cOpenDrainRate.FAST_MODE,
+                "drive_strength": getattr(S.I3cDriveStrength, DRIVE_NAMES.get(drive, drive)),
+            }
         except AttributeError as exc:
-            raise CmisError(f"unknown rate or drive strength: {exc}") from None
-        self.call(self.device.setI3cVoltage, voltage_mv)
-        response = self.call(self.device.i3cControllerInit, *rates,
-                             allowed_results=("INTERFACE_ALREADY_INITIALIZED",))
-        # Init discards its arguments when the interface is already up, so the
-        # settings have to be sent again or the previous run's rates stay in force.
-        if response.get("result") != "SUCCESS":
-            self.call(self.device.i3cControllerSetParameters, *rates)
+            accepted = ", ".join(m.name for m in S.I3cPushPullRate)
+            raise CmisError(f"unknown rate or drive strength: {exc}. "
+                            f"Push-pull rates: {accepted}") from None
+        self.i3c = self._do("i3c", self.device.i3c)
+        self._power(self.i3c, voltage_mv)
+        self._warn_if_refused(self._do("i3c.bring_up", self.i3c.bring_up, **rates))
 
     def i3c_init_bus(self):
-        self.call(self.device.i3cControllerInitBus, timeout=10.0)
-        r = self.call(self.device.i3cControllerGetTargetDevicesTable)
-        return r.get("table") or r.get("payload") or []
-
-    def _i3c_mode(self):
-        from binhosupernova.commands.i3c.definitions import TransferMode
-        return TransferMode.I3C_SDR
+        """RSTDAA then ENTDAA. Returns the table as I3cTargetInfo records."""
+        return self._do("i3c.init_bus", self.i3c.init_bus)
 
     def i3c_write(self, address, subaddress, data):
-        self.call(self.device.i3cControllerWrite, address, self._i3c_mode(),
-                  list(subaddress), list(data))
+        self._do("i3c.sdr_write", self.i3c.sdr_write, address, bytes(data),
+                 subaddress=bytes(subaddress))
 
     def i3c_read(self, address, subaddress, length):
-        r = self.call(self.device.i3cControllerRead, address, self._i3c_mode(),
-                      list(subaddress), length)
-        return bytes(r.get("payload") or b"")
+        return bytes(self._do("i3c.sdr_read", self.i3c.sdr_read, address, length,
+                              subaddress=bytes(subaddress)))
 
     def i3c_accept_ibi(self, address, accept=True):
         """Flip the controller's per-target IBI accept flag.
@@ -431,109 +452,39 @@ class SupernovaAdapter(Adapter):
         without it a correctly behaving target raises interrupts that the
         adapter silently drops.
         """
-        from binhosupernova.commands.i3c.definitions import (
-            TargetInterruptRequest, TargetType, ControllerRoleRequest,
-            SetdasaConfiguration, SetaasaConfiguration, EntdaaConfiguration,
-            IBiTimestamp, PendingReadCapability)
-        self.call(self.device.i3cControllerSetTargetDeviceConfiguration, address, {
-            "targetType": TargetType.I3C_DEVICE,
-            "IBIRequest": (TargetInterruptRequest.ACCEPT_IBI if accept
-                           else TargetInterruptRequest.REJECT_IBI),
-            "CRRequest": ControllerRoleRequest.REJECT_CRR,
-            "daaUseSETDASA": SetdasaConfiguration.DO_NOT_USE_SETDASA,
-            "daaUseSETAASA": SetaasaConfiguration.DO_NOT_USE_SETAASA,
-            "daaUseENTDAA": EntdaaConfiguration.USE_ENTDAA,
-            "ibiTimestampEnable": IBiTimestamp.DISABLE_IBIT,
-            "pendingReadCapability": PendingReadCapability.DISABLE_AUTOMATIC_READ,
-        })
+        config = self.S.I3cTargetConfiguration(ibi_request=accept, daa_use_entdaa=True)
+        self._do("i3c.set_target_configuration", self.i3c.set_target_configuration,
+                 address, config)
 
     def i3c_enec_ibi(self, address, enable=True):
-        """Enable or disable in-band interrupts on one target.
-
-        The events argument is a LIST of ENEC members. binhosupernova 4.2.0 has
-        no I3cTargetEvents enum, which is what this used to import: the name
-        exists in neither 4.2.0 nor its documentation, so the command raised
-        ImportError before it ever reached the bus.
-        """
-        method = self.device.i3cDirectENEC if enable else self.device.i3cDirectDISEC
-        from binhosupernova.commands.i3c.definitions import ENEC
-        self.call(method, address, [ENEC.ENINT])
+        """Enable or disable in-band interrupts on one target, ENEC or DISEC."""
+        ccc = self.i3c.ccc
+        method = ccc.enec_direct if enable else ccc.disec_direct
+        self._do("ENEC" if enable else "DISEC", method, address, self.S.I3cEvent.IBI)
 
 
-class PulsarAdapter(Adapter):
-    """Binho Pulsar. Drives I2C and SPI. It has no I3C interface."""
-
-    kind = "pulsar"
-    buses = ("i2c", "spi")
-
-    def __init__(self, serial=None, verbose=False, i2c_bus="A"):
-        super().__init__(serial, verbose)
-        from binhopulsar.pulsar import Pulsar
-        from binhopulsar.commands.i2c.definitions import I2cBus, I2cPullUpResistorsValue
-        self.device = Pulsar()
-        self._PullUps = I2cPullUpResistorsValue
-        try:
-            self._bus = getattr(I2cBus, f"I2C_BUS_{i2c_bus.upper()}")
-        except AttributeError:
-            raise CmisError(f"unknown Pulsar I2C bus '{i2c_bus}', use A or B") from None
-
-    def _spi_definitions(self):
-        import binhopulsar.commands.spi.definitions as d
-        return d
-
-    def i2c_init(self, frequency_hz, pullup_ohms):
-        self.call(self.device.setI2cSpiUartGpioVoltage, 3300)
-        pull = _nearest_pullup(self._PullUps, pullup_ohms)
-        response = self.call(self.device.i2cControllerInit, self._bus, frequency_hz, pull,
-                             allowed_results=("INTERFACE_ALREADY_INITIALIZED",))
-        if response.get("result") != "SUCCESS":
-            self.call(self.device.i2cControllerSetParameters, self._bus, frequency_hz, pull)
-
-    def i2c_write(self, address, subaddress, data):
-        self.call(self.device.i2cControllerWrite, self._bus, address,
-                  list(subaddress), list(data))
-
-    def i2c_read(self, address, subaddress, length):
-        r = self.call(self.device.i2cControllerRead, self._bus, address, length,
-                      list(subaddress))
-        return bytes(r.get("payload") or b"")
-
-    def i2c_scan(self):
-        return _scan_addresses(
-            self.call(self.device.i2cControllerScanBus, self._bus, timeout=10.0))
+def ibi_record(event):
+    """An I3cIbiNotification as the dict this tool prints for it."""
+    result = getattr(event.result, "name", event.result)
+    if isinstance(result, str) and result.startswith("FW_"):
+        result = result[3:]
+    payload = list(event.payload)
+    return {"result": result, "target_address": event.address,
+            "payload_length": len(payload), "payload": payload}
 
 
-def _scan_addresses(response):
-    """Pull the 7-bit address list out of a bus scan response.
-
-    The key differs between SDK versions and between the two adapter packages:
-    binhosupernova 4.2.0 answers with 'detected_7_bit_addresses'. Guessing wrong
-    here reports a module that is on the bus as absent, so an unrecognised shape
-    raises rather than returning an empty list.
-    """
-    for key in ("detected_7_bit_addresses", "addresses", "payload"):
-        value = response.get(key)
-        if isinstance(value, (list, tuple)):
-            return list(value)
-    raise CmisError(f"no address list in the scan response: {response}")
-
-
-def _nearest_pullup(enum_cls, ohms):
-    """Pick the enum member closest to the requested pull-up value."""
+def _nearest_pullup(members, ohms):
+    """Pick the pull-up this adapter accepts that is closest to the requested value."""
     best, best_delta = None, None
-    for member in enum_cls:
-        if "DISABLE" in member.name:
-            continue
-        text = member.name.replace("I2C_PULLUP_", "").replace("Ohm", "").replace("_", ".")
-        try:
-            value = float(text[:-1]) * 1000 if text.lower().endswith("k") else float(text)
-        except ValueError:
+    for member in sorted(members, key=lambda m: m.name):
+        value = pull_up_ohms(member.name)
+        if value is None:
             continue
         delta = abs(value - ohms)
         if best_delta is None or delta < best_delta:
             best, best_delta = member, delta
     if best is None:
-        raise CmisError("no usable pull-up value in this SDK's enum")
+        raise CmisError("this adapter offers no usable pull-up value")
     return best
 
 
@@ -827,6 +778,15 @@ def cmd_selfcheck(args):
     checks += 1
     print("  [OK] a write stays within the 8 byte WRITE limit while reads use Nmax")
 
+    # Command lines written for binhosupernova still name its rate spellings.
+    assert push_pull_name("PUSH_PULL_2_5_MHZ_25_DC") == "PUSH_PULL_2_5_MHZ_DC_25"
+    assert push_pull_name("PUSH_PULL_3_125_MHZ_12_5_DC") == "PUSH_PULL_3_125_MHZ_DC_12_5"
+    assert push_pull_name("PUSH_PULL_12_5_MHZ_DC_50") == "PUSH_PULL_12_5_MHZ_DC_50"
+    assert (pull_up_ohms("OHM_150"), pull_up_ohms("KOHM_2_2")) == (150, 2200)
+    assert pull_up_ohms("DISABLE") is None
+    checks += 1
+    print("  [OK] legacy rate names and pull-up values translate to the SDK's")
+
     print(f"\ncmis_mci.py {TOOL_VERSION} self-check: {checks}/{checks} OK")
     return 0
 
@@ -906,32 +866,21 @@ def cmd_budget(args):
 
 
 def open_adapter(args):
-    """Open the adapter the user asked for, or the only one attached."""
+    """Open the adapter the user asked for, or the first one attached.
+
+    --transport i3c with no --adapter opens the first Supernova, so a Pulsar
+    on the same bench is not picked by accident.
+    """
     wanted = args.adapter
-    if wanted is None:
-        candidates = []
-        for cls in (SupernovaAdapter, PulsarAdapter):
-            try:
-                cls()
-            except ImportError:
-                continue
-            except CmisError:
-                continue
-            candidates.append(cls)
-        if not candidates:
-            raise CmisError(
-                "no adapter SDK is installed.\n"
-                "    pip install binhosupernova     (Supernova)\n"
-                "    pip install binhopulsar        (Pulsar)")
-        cls = candidates[0]
-    else:
-        cls = SupernovaAdapter if wanted == "supernova" else PulsarAdapter
-
-    if args.transport == "i3c" and "i3c" not in cls.buses:
-        raise CmisError("the Pulsar has no I3C interface, use a Supernova for --transport i3c")
-
-    adapter = cls(serial=args.serial, verbose=args.verbose)
+    if args.transport == "i3c":
+        if wanted == "pulsar":
+            raise CmisError("the Pulsar has no I3C interface, use a Supernova for --transport i3c")
+        wanted = "supernova"
+    adapter = Adapter(serial=args.serial, verbose=args.verbose, model=wanted)
     adapter.open()
+    if args.transport == "i3c" and "i3c" not in adapter.buses:
+        adapter.close()
+        raise CmisError("the Pulsar has no I3C interface, use a Supernova for --transport i3c")
     return adapter
 
 
@@ -1159,7 +1108,7 @@ def cmd_ibi(args):
         adapter.i3c_enec_ibi(mci.address, False)
         print(f"{len(seen)} in-band interrupt(s) in {args.seconds:g} s")
         for event in seen[:args.show]:
-            print(f"  {event}")
+            print(f"  {ibi_record(event)}")
         return 0
 
 
@@ -1238,15 +1187,17 @@ def add_session_options(parser):
     group.add_argument("--transport", choices=("i2c", "i3c", "spi"), default=argparse.SUPPRESS,
                        help="which MCI carries CMIS (default: i2c)")
     group.add_argument("--adapter", choices=("supernova", "pulsar"), default=argparse.SUPPRESS,
-                       help="which adapter to open (default: whichever SDK is installed)")
+                       help="which adapter to open (default: the first attached, a "
+                            "Supernova for --transport i3c)")
     group.add_argument("--serial", default=argparse.SUPPRESS,
-                       help="adapter serial number, for a bench with more than one")
+                       help="full adapter serial number, for a bench with more than one")
     group.add_argument("--address", type=lambda s: int(s, 0), default=argparse.SUPPRESS,
                        help="module address (default: 0x50)")
     group.add_argument("--frequency", type=int, default=argparse.SUPPRESS,
                        help="bus clock in Hz (default: 400000 on I2C, 1000000 on SPI)")
     group.add_argument("--push-pull", default=argparse.SUPPRESS,
-                       help="I3C push-pull rate name (default: PUSH_PULL_12_5_MHZ_50_DC). "
+                       help="I3C push-pull rate name, in either the binhosupernova or the "
+                            "pycosmicsdk spelling (default: PUSH_PULL_12_5_MHZ_50_DC). "
                             "A target that serves reads from firmware rather than from "
                             "logic may need a slower one")
     group.add_argument("--n", type=int, default=argparse.SUPPRESS,
