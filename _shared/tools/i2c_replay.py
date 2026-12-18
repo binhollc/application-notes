@@ -35,6 +35,7 @@ nor an adapter, so a capture can be inspected anywhere.
 """
 
 import argparse
+import contextlib
 import csv
 import io
 import statistics
@@ -92,6 +93,17 @@ class Transaction:
         return "read" if self.read else "write"
 
     @property
+    def ten_bit(self):
+        """Is this phase's address byte a ten-bit header (11110xx, 0x78-0x7B)?
+
+        The export formats every address as seven bits, so a ten-bit transfer
+        shows up as a phase to 0x78-0x7B with the low address byte as data.
+        Replaying it as a seven-bit transfer would put different traffic on the
+        wire, so these phases are flagged and never replayed.
+        """
+        return 0x78 <= self.address <= 0x7B
+
+    @property
     def terminating_nak(self):
         """Is this transaction's NAK just the controller ending a read?
 
@@ -128,6 +140,8 @@ class Transaction:
             line += "   [captured: missing ACK/NAK]"
         if self.held:
             line += "   [repeated START, bus held]"
+        if self.ten_bit:
+            line += "   [ten-bit header: not replayed]"
         return line
 
 
@@ -332,7 +346,14 @@ class Bus:
         self._device = self.p.Device.open(serial=self.serial)
         self.info = self._device.info
         self.i2c = self._device.i2c(bus=self._bus)
-        self.i2c.set_voltage(voltage_mv=self.voltage_mv)
+        try:
+            self.i2c.set_voltage(voltage_mv=self.voltage_mv)
+        except Exception as exc:
+            # The bus is already powered, e.g. by an armed Binho target:
+            # firmware 4.6 and later refuse to switch our rail on over it.
+            if getattr(getattr(exc, "status_code", None), "name", None) != "FW_EXTERNAL_VOLTAGE_DETECTED":
+                raise
+            self.i2c.use_external_voltage()
         # bring_up, not initialize: initialize is not idempotent, and an
         # interface that is already up keeps its OLD pull-up without saying so.
         result = self.i2c.bring_up(frequency_hz=self.frequency_hz, pull_up=self.pull_up)
@@ -423,6 +444,12 @@ def replay(adapter, transactions, pace=False, stop_on_nak=False, skip_captured_n
     previous_time = None
 
     for txn in transactions:
+        if txn.ten_bit:
+            print(f"skipped: {txn.direction} 0x{txn.address:02X} at {txn.time_s:.6f}s "
+                  "is a ten-bit address header; ten-bit addressing is not supported",
+                  file=sys.stderr)
+            continue
+
         if txn.address_nak and skip_captured_naks:
             # The capture recorded an address that acknowledged nothing.
             # Re-issuing it tests the current bus rather than the capture, so it
@@ -490,6 +517,9 @@ def cmd_parse(args):
     print(f"{args.capture}: {len(transactions)} transactions "
           f"({writes} write, {reads} read), {payload} payload bytes, "
           f"{naks} refused in the capture, {held} held by a repeated START")
+    ten_bit = sum(1 for t in transactions if t.ten_bit)
+    if ten_bit:
+        print(f"{ten_bit} phase(s) carry a ten-bit address header; replay skips them")
     if transactions:
         span = transactions[-1].time_s - transactions[0].time_s
         print(f"capture spans {span:.6f} s")
@@ -519,13 +549,15 @@ def cmd_replay(args):
     for outcome in outcomes:
         print(outcome.describe())
 
+    ten_bit = sum(1 for t in transactions if t.ten_bit)
     aborted = [o for o in outcomes if o.aborted]
     failed = [o for o in outcomes if o.status != "SUCCESS" and not o.aborted]
     changed = [o for o in outcomes if o.txn.read and o.returned is not None
                and o.returned != bytes(o.txn.data)]
     print(f"\n{len(outcomes)} replayed, {len(aborted)} aborted on a NAK, "
           f"{len(failed)} failed otherwise, "
-          f"{len(changed)} read(s) answered differently than the capture")
+          f"{len(changed)} read(s) answered differently than the capture"
+          + (f", {ten_bit} ten-bit phase(s) skipped" if ten_bit else ""))
     if aborted:
         print("A NAK ends its own transaction at the byte the target refused. "
               "The adapter reports which of the two refusals it was, not how "
@@ -642,6 +674,14 @@ _DECIMAL_NO_PID = f"""{_HEADER}
 
 _MISSING_ACK = f"""{_HEADER}
 0.004000000,9,0x50,0x77,Write,Missing ACK/NAK
+"""
+
+# A ten-bit write to 0x2A5: the analyzer shows the 11110 10 0 header as a
+# seven-bit 0x7A and the low address byte 0xA5 as the first data byte.
+_TEN_BIT = f"""{_HEADER}
+0.005000000,0,0x7A,0xA5,Write,ACK
+0.005095000,0,0x7A,0x01,Write,ACK
+0.020000000,0,0x50,0x02,Write,ACK
 """
 
 _WRONG_FILE = """name,type,start_time,duration
@@ -861,6 +901,19 @@ def cmd_selfcheck(args):
     wide = parse_capture(io.StringIO(_REAL_EXPORT), gap_seconds=1.0)
     assert len(wide) == 4, [str(t) for t in wide]     # the two writes merge
     assert bytes(wide[3].data) == b"\x00\xDE\xAD\xBE\xEF\x04\x11\x22"
+    checks += 1
+
+    # A ten-bit header is flagged by the parser and never reaches the bus.
+    txns = _parse(_TEN_BIT)
+    assert len(txns) == 2 and txns[0].ten_bit and not txns[1].ten_bit
+    assert "ten-bit header" in txns[0].describe()
+    answering = Answering()
+    diagnostic = io.StringIO()
+    with contextlib.redirect_stderr(diagnostic):
+        outcomes = replay(answering, txns)
+    assert "ten-bit" in diagnostic.getvalue(), diagnostic.getvalue()
+    assert [o.txn.address for o in outcomes] == [0x50], outcomes
+    assert answering.held == [False], answering.held
     checks += 1
 
     # A held phase must be replayed with non_stop, or the wire gets a STOP the
