@@ -8,8 +8,7 @@ over either of the two serial interfaces Binho adapters can drive:
     I3C   AN5927   Binho Supernova only
     I2C   AN4221   Binho Supernova or Binho Pulsar
 
-    pip install binhosupernova        # for a Supernova
-    pip install binhopulsar           # for a Pulsar
+    pip install pycosmicsdk           # Supernova or Pulsar
 
     python stm32_flash.py info
     python stm32_flash.py flash firmware.hex
@@ -44,6 +43,7 @@ Copyright (c) 2026 Binho Inc. Released under the MIT license.
 
 import argparse
 import queue
+import re
 import sys
 import time
 
@@ -141,7 +141,7 @@ def _merge_segments(segments):
 def load_intel_hex(path):
     """Parse an Intel HEX file into a list of (address, bytes) segments.
 
-    Implemented inline so the tool needs no package beyond an adapter SDK.
+    Implemented inline so the tool needs no package beyond pycosmicsdk.
     Handles record types 00 (data), 01 (EOF), 02 (extended segment address),
     04 (extended linear address), and 03/05 (start address, ignored).
     """
@@ -216,41 +216,85 @@ def load_firmware(path, address):
 # --------------------------------------------------------------------------
 # Adapters
 #
-# One class per Binho adapter, hiding the differences between the two SDKs.
-# They are not drop-in compatible: the Pulsar I2C calls take a bus selector
-# that the Supernova calls do not, and each SDK ships its own enums.
+# Both Binho adapters are driven through one SDK, pycosmicsdk. The classes
+# below differ only in which buses the hardware has: the Pulsar has two I2C
+# buses and no I3C, the Supernova one I2C bus, an I3C port and SPI.
 # --------------------------------------------------------------------------
+
+try:
+    import pycosmicsdk as p
+except ImportError:  # the image loaders and the self-check need no SDK
+    p = None
+
+
+def _sdk(operation, fn, *args, **kwargs):
+    """Call into the SDK, turning its errors into BootloaderError.
+
+    The status name goes into the message because the retry logic below
+    matches on it: NACK_ADDRESS, BUS_TIMEOUT, START_STOP_ERROR.
+    """
+    try:
+        return fn(*args, **kwargs)
+    except p.CosmicError as exc:
+        code = getattr(exc.status_code, "name", exc.status_code)
+        raise BootloaderError(f"{operation} failed: {code}") from None
+
+
+def _power(interface, voltage_mv):
+    """Switch the rail on, or run from the bus when something else powers it.
+
+    Firmware 4.7.0 and later refuse to drive a rail that is already powered
+    and report FW_EXTERNAL_VOLTAGE_DETECTED; the bus is then used as it is.
+    """
+    try:
+        interface.set_voltage(voltage_mv)
+    except p.CosmicError as exc:
+        if exc.status_code != p.StatusCode.FW_EXTERNAL_VOLTAGE_DETECTED:
+            raise
+        interface.use_external_voltage()
+
+
+def _init_or_configure(interface, **settings):
+    # The adapter keeps an interface initialised between runs, so a second
+    # invocation is refused with FW_INTERFACE_ALREADY_INITIALIZED. Applying the
+    # settings to the running interface is required, or the requested clock is
+    # silently ignored and whatever the previous run selected stays in force.
+    try:
+        interface.initialize(**settings)
+    except p.CosmicError as exc:
+        if exc.status_code != p.StatusCode.FW_INTERFACE_ALREADY_INITIALIZED:
+            raise
+        interface.configure(**settings)
+
 
 class Adapter:
     """Common interface to a Binho USB host adapter."""
 
     kind = "adapter"
+    model = None  # name of a pycosmicsdk DeviceModel member
     buses = ()
 
     def __init__(self, serial=None, verbose=False):
         self.serial = serial
         self.verbose = verbose
         self.device = None
-        self._responses = queue.Queue()
         self._ibis = queue.Queue()
-        self._next_id = 0
-        self._opened = False
+        self._i2c_bus = None
 
     # -- lifecycle --------------------------------------------------------
 
     def open(self):
-        result = self.device.open(serial=self.serial)
-        if result.get("opcode") != 0:
-            raise BootloaderError(f"could not open {self.kind}: {result.get('message')}")
-        self._opened = True
-        result = self.device.onEvent(self._on_event)
-        if result.get("opcode") != 0:
-            raise BootloaderError(f"could not register callback: {result.get('message')}")
+        try:
+            self.device = p.Device.open(serial=self.serial, timeout_ms=5000)
+        except p.CosmicError as exc:
+            raise BootloaderError(f"could not open {self.kind}: {exc}") from None
+        # IBIs arrive on the SDK's dispatcher thread; queue them for wait_ibi.
+        self.device.subscribe(p.I3cIbiNotification, self._ibis.put)
 
     def close(self):
-        if self._opened:
+        if self.device is not None:
             self.device.close()
-            self._opened = False
+            self.device = None
 
     def __enter__(self):
         self.open()
@@ -259,44 +303,6 @@ class Adapter:
     def __exit__(self, *exc):
         self.close()
         return False
-
-    # -- plumbing ---------------------------------------------------------
-
-    def _on_event(self, response, system_message):
-        # Must return promptly: the SDK calls this from its receive path.
-        if response is None:
-            return
-        if isinstance(response, dict) and response.get("id") == 0:
-            self._ibis.put(response)
-        else:
-            self._responses.put(response)
-
-    def call(self, method, *args, timeout=5.0, allowed_results=(), **kwargs):
-        """Invoke an SDK method and block for the response with a matching id."""
-        self._next_id = (self._next_id % 65534) + 1
-        request_id = self._next_id
-
-        submission = method(request_id, *args, **kwargs)
-        if submission.get("opcode") != 0:
-            raise BootloaderError(f"{method.__name__} rejected: {submission.get('message')}")
-
-        deadline = time.monotonic() + timeout
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise BootloaderError(f"{method.__name__}: timed out waiting for a response")
-            try:
-                response = self._responses.get(timeout=min(remaining, 0.25))
-            except queue.Empty:
-                continue
-            if response.get("id") != request_id:
-                continue  # stale response from an earlier, timed-out request
-            if self.verbose:
-                print(f"    <- {response}")
-            result = response.get("result")
-            if result not in (None, "SUCCESS") and result not in allowed_results:
-                raise BootloaderError(f"{method.__name__} failed: {result}")
-            return response
 
     def wait_ibi(self, timeout=3.0):
         try:
@@ -311,16 +317,39 @@ class Adapter:
             except queue.Empty:
                 return
 
-    # -- to be provided by each adapter -----------------------------------
+    @classmethod
+    def detect(cls):
+        if p is None:
+            return []
+        return [{"serial_number": d.serial_number, "hardware_version": d.hw_version,
+                 "firmware_version": d.fw_version}
+                for d in p.list_devices(model=getattr(p.DeviceModel, cls.model))]
+
+    # -- GPIO -------------------------------------------------------------
+
+    @staticmethod
+    def _pin(n):
+        try:
+            return getattr(p.GpioPinNumber, f"PIN_{n}")
+        except AttributeError:
+            raise BootloaderError(f"this adapter has no GPIO {n}") from None
+
+    @staticmethod
+    def _level(level):
+        return p.GpioLogicLevel.HIGH if level else p.GpioLogicLevel.LOW
 
     def gpio_output(self, pin, level):
-        raise NotImplementedError
+        _sdk("gpio.configure_pin", self.device.gpio().configure_pin, self._pin(pin),
+             mode=p.GpioFunctionality.DIGITAL_OUTPUT, initial=self._level(level))
 
     def gpio_input(self, pin):
-        raise NotImplementedError
+        _sdk("gpio.configure_pin", self.device.gpio().configure_pin, self._pin(pin),
+             mode=p.GpioFunctionality.DIGITAL_INPUT)
 
     def gpio_write(self, pin, level):
-        raise NotImplementedError
+        _sdk("gpio.write", self.device.gpio().write, self._pin(pin), self._level(level))
+
+    # -- I2C (the dedicated I2C port) ---------------------------------------
 
     # The bus rate actually programmed, which differs from the one asked for
     # where the hardware offers only a fixed set.
@@ -335,66 +364,80 @@ class Adapter:
     # see SupernovaAdapter for the case that does.
     status_settle_s = 0.0
 
+    def _i2c(self):
+        return self.device.i2c(bus=self._i2c_bus)
+
     def i2c_init(self, frequency_hz, pullup_ohms):
-        raise NotImplementedError
+        self.i2c_actual_hz = frequency_hz
+        i2c = self._i2c()
+        _sdk("i2c.set_voltage", _power, i2c, 3300)
+        pull = _nearest_pullup(self.device.capabilities.i2c_pull_ups, pullup_ohms)
+        _sdk("i2c.initialize", _init_or_configure, i2c, frequency_hz=frequency_hz, pull_up=pull)
 
     def i2c_write(self, address, data):
-        raise NotImplementedError
+        _sdk("i2c.write", self._i2c().write, address, bytes(data))
 
     def i2c_read(self, address, length):
-        raise NotImplementedError
-
-    def i2c_scan(self):
-        raise NotImplementedError
+        return _sdk("i2c.read", self._i2c().read, address, length)
 
     # -- SPI ---------------------------------------------------------------
-    # Both adapter packages expose an identical SPI API, so the calls live
-    # here and each adapter only supplies its own definitions module.
-
-    def _spi_definitions(self):
-        raise NotImplementedError
 
     def spi_init(self, frequency_hz, mode=0, chip_select=0):
-        d = self._spi_definitions()
-        self.call(self.device.setI2cSpiUartGpioVoltage, 3300)
-        args = (d.SpiControllerBitOrder.MSB,
-                getattr(d.SpiControllerMode, f"MODE_{mode}"),
-                d.SpiControllerDataWidth._8_BITS_DATA,
-                getattr(d.SpiControllerChipSelect, f"CHIP_SELECT_{chip_select}"),
-                d.SpiControllerChipSelectPolarity.ACTIVE_LOW,
-                frequency_hz)
-        response = self.call(self.device.spiControllerInit, *args,
-                             allowed_results=("INTERFACE_ALREADY_INITIALIZED",))
-        # An interface that is already up ignores the settings passed to init,
-        # so they have to be applied again through SetParameters. Skipping this
-        # leaves the bus on whatever it was configured with last, which looks
-        # like a wiring fault because every transfer is silently misdirected.
-        if response.get("result") != "SUCCESS":
-            self.call(self.device.spiControllerSetParameters, *args)
+        spi = self.device.spi()
+        _sdk("spi.set_voltage", _power, spi, 3300)
+        _sdk("spi.initialize", _init_or_configure, spi,
+             bit_order=p.SpiBitOrder.MSB,
+             mode=getattr(p.SpiMode, f"MODE_{mode}"),
+             data_width=p.SpiDataWidth.BITS_8,
+             chip_select=getattr(p.SpiChipSelect, f"CS_{chip_select}"),
+             chip_select_polarity=p.SpiChipSelectPolarity.ACTIVE_LOW,
+             frequency_hz=frequency_hz)
 
     def spi_transfer(self, payload):
-        payload = list(payload)
-        response = self.call(self.device.spiControllerTransfer,
-                             len(payload), payload, timeout=15.0)
-        for key in ("payload", "data", "rx", "received"):
-            value = response.get(key)
-            if isinstance(value, (list, tuple)):
-                return list(value)
-        raise BootloaderError(f"no payload in the SPI response: {response}")
+        return list(_sdk("spi.transfer", self.device.spi().transfer, bytes(payload)))
+
+
+# The I3C controller signals legacy I2C at one of a fixed set of rates.
+I2C_ON_I3C_RATES_HZ = {
+    "STANDARD_MODE": 100_000, "FAST_MODE": 400_000, "FAST_MODE_PLUS": 1_000_000,
+    "HIGH_SPEED_MODE": 3_400_000, "ULTRA_FAST_MODE": 5_000_000,
+}
+
+
+def _push_pull_rate(name):
+    """Look up a push-pull rate, accepting the older spelling too.
+
+    The notes and earlier releases of this tool spell the constants
+    PUSH_PULL_2_5_MHZ_25_DC; pycosmicsdk spells them PUSH_PULL_2_5_MHZ_DC_25.
+    """
+    m = re.fullmatch(r"(PUSH_PULL_.+?_[KM]HZ)_(.+)_DC", name)
+    if m:
+        name = f"{m.group(1)}_DC_{m.group(2)}"
+    try:
+        return getattr(p.I3cPushPullRate, name)
+    except AttributeError:
+        raise BootloaderError(f"unknown push-pull rate '{name}'; use one of "
+                              f"{', '.join(r.name for r in p.I3cPushPullRate)}") from None
+
+
+def _open_drain_rate(name):
+    try:
+        return getattr(p.I3cOpenDrainRate, name)
+    except AttributeError:
+        raise BootloaderError(f"unknown open-drain rate '{name}'; use one of "
+                              f"{', '.join(r.name for r in p.I3cOpenDrainRate)}") from None
 
 
 class SupernovaAdapter(Adapter):
-    """Binho Supernova. Drives both I3C and I2C."""
+    """Binho Supernova. Drives I3C, I2C and SPI."""
 
     kind = "supernova"
+    model = "SUPERNOVA"
     buses = ("i3c", "i2c", "spi")
-
-    def _spi_definitions(self):
-        import binhosupernova.commands.spi.definitions as d
-        return d
 
     def __init__(self, serial=None, verbose=False, i2c_bus=None, i2c_port="dedicated"):
         super().__init__(serial, verbose)
+        self._i2c_bus = p.I2cBus.A
         self.i2c_port = i2c_port
         # An I3C controller is not obliged to tolerate a target holding SCL,
         # because I3C targets never stretch the clock, and this one aborts the
@@ -410,81 +453,28 @@ class SupernovaAdapter(Adapter):
             # outright. The same target accepts both from a Pulsar on its
             # dedicated I2C port, so the limits are the controller's.
             self.i2c_max_pages_per_erase = 2
-        from binhosupernova.supernova import Supernova
-        from binhosupernova.commands.gpio.definitions import (
-            GpioPinNumber, GpioLogicLevel, GpioFunctionality)
-        from binhosupernova.commands.i2c.definitions import I2cPullUpResistorsValue
-
-        self.device = Supernova()
-        self._GpioPinNumber = GpioPinNumber
-        self._GpioLogicLevel = GpioLogicLevel
-        self._GpioFunctionality = GpioFunctionality
-        self._PullUps = I2cPullUpResistorsValue
-
-    @staticmethod
-    def detect():
-        try:
-            from binhosupernova import getConnectedSupernovaDevicesList
-        except ImportError:
-            return []
-        return getConnectedSupernovaDevicesList()
-
-    # -- GPIO -------------------------------------------------------------
-
-    def _pin(self, n):
-        try:
-            return getattr(self._GpioPinNumber, f"GPIO_{n}")
-        except AttributeError:
-            raise BootloaderError(f"this adapter has no GPIO {n}") from None
-
-    def gpio_output(self, pin, level):
-        self.call(self.device.gpioConfigurePin, self._pin(pin),
-                  self._GpioFunctionality.DIGITAL_OUTPUT,
-                  self._GpioLogicLevel.HIGH if level else self._GpioLogicLevel.LOW)
-
-    def gpio_input(self, pin):
-        self.call(self.device.gpioConfigurePin, self._pin(pin),
-                  self._GpioFunctionality.DIGITAL_INPUT)
-
-    def gpio_write(self, pin, level):
-        self.call(self.device.gpioDigitalWrite, self._pin(pin),
-                  self._GpioLogicLevel.HIGH if level else self._GpioLogicLevel.LOW)
 
     # -- I2C --------------------------------------------------------------
 
     def i2c_init(self, frequency_hz, pullup_ohms):
         # The Supernova can carry I2C on either of two connectors. On the I3C
-        # port it signals I2C through the I3C controller's I2C transfer mode,
-        # so the same two wires serve both protocols.
-        self.i2c_actual_hz = frequency_hz
-        if self.i2c_port == "i3c":
-            from binhosupernova.commands.i3c.definitions import I2cTransferRate
-            # The I3C controller offers a fixed set of legacy rates, so the
-            # requested clock snaps to the nearest of them. Record what was
-            # actually programmed; reporting the request instead would state a
-            # bus speed the hardware never ran at.
-            rate = min(I2cTransferRate,
-                       key=lambda m: abs(_i2c_rate_hz(m) - frequency_hz))
-            self.i2c_actual_hz = int(_i2c_rate_hz(rate))
-            self.i3c_init("PUSH_PULL_2_5_MHZ_25_DC", "OPEN_DRAIN_1_MHZ", 3300,
-                          i2c_rate=rate)
-            return
-        self.call(self.device.setI2cSpiUartGpioVoltage, 3300)
-        pull = _nearest_pullup(self._PullUps, pullup_ohms)
-        # The adapter keeps its I2C peripheral initialised between runs, so a
-        # second invocation is rejected. Applying the parameters to the running
-        # interface is required, or the requested clock is silently ignored and
-        # whatever the previous run selected stays in force.
-        response = self.call(self.device.i2cControllerInit, frequency_hz, pull,
-                             allowed_results=("INTERFACE_ALREADY_INITIALIZED",))
-        if response.get("result") != "SUCCESS":
-            self.call(self.device.i2cControllerSetParameters, frequency_hz, pull)
+        # port it signals I2C through the I3C controller's legacy I2C
+        # transfers, so the same two wires serve both protocols.
+        if self.i2c_port != "i3c":
+            return super().i2c_init(frequency_hz, pullup_ohms)
+        # The I3C controller offers a fixed set of legacy rates, so the
+        # requested clock snaps to the nearest of them. Record what was
+        # actually programmed; reporting the request instead would state a
+        # bus speed the hardware never ran at.
+        name = min(I2C_ON_I3C_RATES_HZ, key=lambda n: abs(I2C_ON_I3C_RATES_HZ[n] - frequency_hz))
+        self.i2c_actual_hz = I2C_ON_I3C_RATES_HZ[name]
+        self.i3c_init("PUSH_PULL_2_5_MHZ_25_DC", "OPEN_DRAIN_1_MHZ", 3300,
+                      i2c_rate=getattr(p.I2cOpenDrainRate, name))
 
     # A controller reports START_STOP_ERROR when it cannot drive a START,
     # which means SDA or SCL never reached the idle high state. On the
     # dedicated I2C port that is almost always a bus with no pull-ups: not
-    # every Supernova can switch its own on, and i2cSetPullUpResistors then
-    # answers FEATURE_NOT_SUPPORTED_BY_HARDWARE. The raw result code sends
+    # every Supernova can switch its own on. The raw status code sends
     # people looking for a protocol bug, so say what it actually means.
     def _explain_start_stop(self, exc):
         if "START_STOP_ERROR" not in str(exc) or self.i2c_port != "dedicated":
@@ -499,132 +489,83 @@ class SupernovaAdapter(Adapter):
 
     def i2c_write(self, address, data):
         if self.i2c_port == "i3c":
-            from binhosupernova.commands.i3c.definitions import TransferMode
-            self.call(self.device.i3cControllerWrite, address, TransferMode.I2C_MODE,
-                      [], list(data), False)
+            _sdk("i3c.legacy_i2c_write", self.device.i3c().legacy_i2c_write,
+                 address, bytes(data))
             return
         try:
-            self.call(self.device.i2cControllerWrite, address, [], list(data))
+            super().i2c_write(address, data)
         except BootloaderError as exc:
             raise self._explain_start_stop(exc) from None
 
     def i2c_read(self, address, length):
         if self.i2c_port == "i3c":
-            from binhosupernova.commands.i3c.definitions import TransferMode
-            r = self.call(self.device.i3cControllerRead, address, TransferMode.I2C_MODE,
-                          [], length, False)
-            return bytes(r.get("payload") or b"")
-        r = self.call(self.device.i2cControllerRead, address, length, [])
-        return bytes(r.get("payload") or b"")
+            return _sdk("i3c.legacy_i2c_read", self.device.i3c().legacy_i2c_read,
+                        address, length)
+        return super().i2c_read(address, length)
 
-    def i2c_scan(self):
-        r = self.call(self.device.i2cControllerScanBus, timeout=10.0)
-        return r.get("addresses") or r.get("payload") or []
+    # -- I3C --------------------------------------------------------------
+    # Only the Supernova has an I3C interface. A Pulsar rejects --bus i3c
+    # before it gets this far.
+
+    def i3c_init(self, push_pull, open_drain, voltage_mv, i2c_rate=None):
+        i3c = self.device.i3c()
+        _sdk("i3c.set_voltage", _power, i3c, voltage_mv)
+        _sdk("i3c.initialize", _init_or_configure, i3c,
+             push_pull_rate=_push_pull_rate(push_pull),
+             open_drain_rate=_open_drain_rate(open_drain),
+             i2c_open_drain_rate=i2c_rate or p.I2cOpenDrainRate.STANDARD_MODE)
+
+    def i3c_discover(self):
+        """Run RSTDAA + ENTDAA and return the target device table."""
+        table = _sdk("i3c.init_bus", self.device.i3c().init_bus)
+        return [{"dynamic_address": t.dynamic_address, "pid": list(t.pid),
+                 "bcr": t.bcr, "dcr": t.dcr} for t in table]
+
+    def i3c_accept_ibis(self, address):
+        _sdk("i3c.set_target_configuration", self.device.i3c().set_target_configuration,
+             address, p.I3cTargetConfiguration(ibi_request=True, daa_use_entdaa=True))
+
+    # The bootloader frames carry no 7Eh broadcast header, as in AN5927.
+    def i3c_write(self, address, data):
+        _sdk("i3c.sdr_write", self.device.i3c().sdr_write, address, bytes(data),
+             flags=p.I3cTransferFlags.NONE)
+
+    def i3c_read(self, address, length):
+        return _sdk("i3c.sdr_read", self.device.i3c().sdr_read, address, length,
+                    flags=p.I3cTransferFlags.NONE)
 
 
 class PulsarAdapter(Adapter):
     """Binho Pulsar. Drives I2C, SPI and UART. It has no I3C interface."""
 
     kind = "pulsar"
+    model = "PULSAR"
     buses = ("i2c", "spi")
 
     def __init__(self, serial=None, verbose=False, i2c_bus="A"):
         super().__init__(serial, verbose)
-        from binhopulsar.pulsar import Pulsar
-        from binhopulsar.commands.gpio.definitions import (
-            GpioPinNumber, GpioLogicLevel, GpioFunctionality)
-        from binhopulsar.commands.i2c.definitions import I2cBus, I2cPullUpResistorsValue
-
-        self.device = Pulsar()
-        self._GpioPinNumber = GpioPinNumber
-        self._GpioLogicLevel = GpioLogicLevel
-        self._GpioFunctionality = GpioFunctionality
-        self._PullUps = I2cPullUpResistorsValue
         try:
-            self._bus = getattr(I2cBus, f"I2C_BUS_{i2c_bus.upper()}")
+            self._i2c_bus = getattr(p.I2cBus, i2c_bus.upper())
         except AttributeError:
             raise BootloaderError(f"unknown Pulsar I2C bus '{i2c_bus}'; use A or B") from None
 
-    def _spi_definitions(self):
-        import binhopulsar.commands.spi.definitions as d
-        return d
 
-    @staticmethod
-    def detect():
-        try:
-            from binhopulsar import getConnectedPulsarDevicesList
-        except ImportError:
-            return []
-        return getConnectedPulsarDevicesList()
-
-    def _pin(self, n):
-        try:
-            return getattr(self._GpioPinNumber, f"GPIO_{n}")
-        except AttributeError:
-            raise BootloaderError(f"this adapter has no GPIO {n}") from None
-
-    def gpio_output(self, pin, level):
-        self.call(self.device.gpioConfigurePin, self._pin(pin),
-                  self._GpioFunctionality.DIGITAL_OUTPUT,
-                  self._GpioLogicLevel.HIGH if level else self._GpioLogicLevel.LOW)
-
-    def gpio_input(self, pin):
-        self.call(self.device.gpioConfigurePin, self._pin(pin),
-                  self._GpioFunctionality.DIGITAL_INPUT)
-
-    def gpio_write(self, pin, level):
-        self.call(self.device.gpioDigitalWrite, self._pin(pin),
-                  self._GpioLogicLevel.HIGH if level else self._GpioLogicLevel.LOW)
-
-    # The Pulsar I2C calls take a bus selector; the Supernova ones do not.
-    def i2c_init(self, frequency_hz, pullup_ohms):
-        self.call(self.device.setI2cSpiUartGpioVoltage, 3300)
-        pull = _nearest_pullup(self._PullUps, pullup_ohms)
-        response = self.call(self.device.i2cControllerInit, self._bus, frequency_hz, pull,
-                             allowed_results=("INTERFACE_ALREADY_INITIALIZED",))
-        if response.get("result") != "SUCCESS":
-            self.call(self.device.i2cControllerSetParameters, self._bus, frequency_hz, pull)
-
-    def i2c_write(self, address, data):
-        self.call(self.device.i2cControllerWrite, self._bus, address, [], list(data))
-
-    def i2c_read(self, address, length):
-        r = self.call(self.device.i2cControllerRead, self._bus, address, length, [])
-        return bytes(r.get("payload") or b"")
-
-    def i2c_scan(self):
-        r = self.call(self.device.i2cControllerScanBus, self._bus, timeout=10.0)
-        return r.get("addresses") or r.get("payload") or []
+def _pullup_ohms(member):
+    """Turn an I2cPullUp member name such as KOHM_2_2 into ohms, or None."""
+    kilo, _, digits = member.name.partition("OHM_")
+    try:
+        value = float(digits.replace("_", "."))
+    except ValueError:
+        return None  # DISABLE
+    return value * 1000 if kilo == "K" else value
 
 
-def _i2c_rate_hz(member):
-    """Turn an I2cTransferRate member name such as _400KHz into a number."""
-    text = member.name.lstrip("_").replace("_", ".").lower()
-    if text.endswith("khz"):
-        return float(text[:-3]) * 1_000
-    if text.endswith("mhz"):
-        return float(text[:-3]) * 1_000_000
-    return 0.0
-
-
-def _nearest_pullup(enum_cls, ohms):
-    """Pick the enum member closest to the requested pull-up value."""
-    best, best_delta = None, None
-    for member in enum_cls:
-        if "DISABLE" in member.name:
-            continue
-        text = member.name.replace("I2C_PULLUP_", "").replace("Ohm", "")
-        text = text.replace("_", ".")
-        try:
-            value = float(text[:-1]) * 1000 if text.lower().endswith("k") else float(text)
-        except ValueError:
-            continue
-        delta = abs(value - ohms)
-        if best_delta is None or delta < best_delta:
-            best, best_delta = member, delta
-    if best is None:
+def _nearest_pullup(members, ohms):
+    """Pick the supported pull-up closest to the requested value."""
+    usable = [m for m in members if _pullup_ohms(m) is not None]
+    if not usable:
         raise BootloaderError("no usable pull-up setting found")
-    return best
+    return min(usable, key=lambda m: abs(_pullup_ohms(m) - ohms))
 
 
 ADAPTERS = {"supernova": SupernovaAdapter, "pulsar": PulsarAdapter}
@@ -632,76 +573,7 @@ ADAPTERS = {"supernova": SupernovaAdapter, "pulsar": PulsarAdapter}
 
 def detect_adapters():
     """Return [(kind, device_dict), ...] for every attached adapter."""
-    found = []
-    for kind, cls in ADAPTERS.items():
-        for dev in cls.detect():
-            found.append((kind, dev))
-    return found
-
-
-# --------------------------------------------------------------------------
-# I3C support on the Supernova
-#
-# Kept apart from the I2C methods above because only the Supernova has an I3C
-# interface. A Pulsar rejects --bus i3c before it gets this far.
-# --------------------------------------------------------------------------
-
-def _supernova_i3c_methods(cls):
-    """Attach the I3C methods to SupernovaAdapter without cluttering its body."""
-
-    def i3c_init(self, push_pull, open_drain, voltage_mv, i2c_rate=None):
-        from binhosupernova.commands.i3c.definitions import (
-            I3cPushPullTransferRate, I3cOpenDrainTransferRate, I2cTransferRate)
-        rates = (
-            getattr(I3cPushPullTransferRate, push_pull),
-            getattr(I3cOpenDrainTransferRate, open_drain),
-            i2c_rate or I2cTransferRate._100KHz,
-        )
-        self.call(self.device.setI3cVoltage, voltage_mv)
-        response = self.call(self.device.i3cControllerInit, *rates,
-                             allowed_results=("INTERFACE_ALREADY_INITIALIZED",))
-        if response.get("result") != "SUCCESS":
-            self.call(self.device.i3cControllerSetParameters, *rates)
-
-    def i3c_discover(self):
-        """Run ENTDAA and return the target device table."""
-        self.call(self.device.i3cControllerInitBus, timeout=10.0)
-        table = self.call(self.device.i3cControllerGetTargetDevicesTable, timeout=10.0)
-        return table.get("table") or []
-
-    def i3c_accept_ibis(self, address):
-        from binhosupernova.commands.i3c.definitions import (
-            TargetType, TargetInterruptRequest, ControllerRoleRequest,
-            SetdasaConfiguration, SetaasaConfiguration, EntdaaConfiguration,
-            IBiTimestamp, PendingReadCapability)
-        self.call(self.device.i3cControllerSetTargetDeviceConfiguration, address, {
-            "targetType": TargetType.I3C_DEVICE,
-            "IBIRequest": TargetInterruptRequest.ACCEPT_IBI,
-            "CRRequest": ControllerRoleRequest.REJECT_CRR,
-            "daaUseSETDASA": SetdasaConfiguration.DO_NOT_USE_SETDASA,
-            "daaUseSETAASA": SetaasaConfiguration.DO_NOT_USE_SETAASA,
-            "daaUseENTDAA": EntdaaConfiguration.USE_ENTDAA,
-            "ibiTimestampEnable": IBiTimestamp.DISABLE_IBIT,
-            "pendingReadCapability": PendingReadCapability.DISABLE_AUTOMATIC_READ,
-        })
-
-    def i3c_write(self, address, data):
-        from binhosupernova.commands.i3c.definitions import TransferMode
-        self.call(self.device.i3cControllerWrite, address, TransferMode.I3C_SDR,
-                  [], list(data), False)
-
-    def i3c_read(self, address, length):
-        from binhosupernova.commands.i3c.definitions import TransferMode
-        r = self.call(self.device.i3cControllerRead, address, TransferMode.I3C_SDR,
-                      [], length, False)
-        return bytes(r.get("payload") or b"")
-
-    for fn in (i3c_init, i3c_discover, i3c_accept_ibis, i3c_write, i3c_read):
-        setattr(cls, fn.__name__, fn)
-    return cls
-
-
-SupernovaAdapter = _supernova_i3c_methods(SupernovaAdapter)
+    return [(kind, dev) for kind, cls in ADAPTERS.items() for dev in cls.detect()]
 
 
 # --------------------------------------------------------------------------
@@ -755,7 +627,7 @@ class ResetController:
 class SpiResetController:
     """Reset control with NRST and BOOT0 on chip selects rather than GPIO.
 
-    No call in either adapter package sets a chip select to a level, so this
+    No call in pycosmicsdk sets a chip select to a level, so this
     borrows the one thing chip selects do offer: an active-low select idles
     high and is driven low for exactly as long as a transfer lasts. Selecting
     the NRST line and clocking a slow transfer is therefore a reset pulse of a
@@ -1116,7 +988,7 @@ class I3cBootloader(Bootloader):
         ibi = self.adapter.wait_ibi(timeout=timeout)
         if ibi is None:
             raise BootloaderError(f"{what}: no status IBI from the bootloader")
-        payload = ibi.get("payload") or []
+        payload = bytes(ibi.payload)
         if not payload:
             raise BootloaderError(f"{what}: status IBI carried no payload")
         return payload[0]
@@ -1406,9 +1278,8 @@ def choose_adapter(args, log):
     if not found:
         raise BootloaderError(
             "no Binho adapter found.\n"
-            "  Install the SDK for the adapter in use:\n"
-            "    pip install binhosupernova     (Supernova)\n"
-            "    pip install binhopulsar        (Pulsar)")
+            "  Check the USB cable, and that the SDK is installed:\n"
+            "    pip install pycosmicsdk")
     if args.serial:
         found = [(k, d) for k, d in found if d.get("serial_number") == args.serial]
         if not found:
@@ -1440,11 +1311,11 @@ def choose_bus(args, kind, log):
 
 def build_session(args, log):
     """Open the adapter, reset the target into the bootloader, open a session."""
-    kind, _dev = choose_adapter(args, log)
+    kind, dev = choose_adapter(args, log)
     bus = choose_bus(args, kind, log)
     log(f"  Bus: {bus.upper()}")
 
-    kwargs = {"serial": args.serial, "verbose": args.verbose, "i2c_bus": args.i2c_bus}
+    kwargs = {"serial": dev["serial_number"], "verbose": args.verbose, "i2c_bus": args.i2c_bus}
     if kind == "supernova":
         kwargs["i2c_port"] = args.i2c_port
     adapter = ADAPTERS[kind](**kwargs)
@@ -1710,8 +1581,8 @@ def cmd_erase(args, log):
 
 
 def cmd_reset(args, log):
-    kind, _dev = choose_adapter(args, log)
-    kwargs = {"serial": args.serial, "verbose": args.verbose, "i2c_bus": args.i2c_bus}
+    kind, dev = choose_adapter(args, log)
+    kwargs = {"serial": dev["serial_number"], "verbose": args.verbose, "i2c_bus": args.i2c_bus}
     if kind == "supernova":
         kwargs["i2c_port"] = args.i2c_port
     adapter = ADAPTERS[kind](**kwargs)
