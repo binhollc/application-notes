@@ -25,7 +25,7 @@ that implements it against a Binho Supernova.
 ## Quick start
 
 ```
-pip install binhosupernova
+pip install pycosmicsdk
 python assets/stm32_flash.py --bus i3c info
 python assets/stm32_flash.py --bus i3c flash assets/firmware/an0001_image_a.bin --address 0x08000000
 ```
@@ -42,6 +42,6 @@ Wiring, bus configuration and the full procedure are in the note.
 |---|---|
 | Target | NUCLEO-H503RB (STM32H503RB, device ID `0x474`) |
 | Adapter | Binho Supernova rev B, firmware 4.4.0 |
-| Host | `binhosupernova` 4.2.0, Python 3.12 |
+| Host | `pycosmicsdk` 1.11.1 (results recorded with the earlier `binhosupernova` 4.2.0), Python 3.12 |
 
 Other STM32 families listed in the note are recognized by the utility but were not tested.

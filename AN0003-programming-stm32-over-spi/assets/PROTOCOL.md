@@ -181,13 +181,16 @@ clock.
 
 Not part of the wire protocol, but it costs more time than anything that is.
 
-An adapter whose SPI interface is already initialised answers `spiControllerInit` with
+An adapter whose SPI interface is already initialised answers the init command with
 `INTERFACE_ALREADY_INITIALIZED` and **discards the settings passed with it**. Clock rate,
 mode and chip select stay as they were. Every subsequent transfer goes out misconfigured
-while the call that set it up reported no error.
+unless the host acts on that status. In pycosmicsdk, `SpiController.initialize` raises with
+`FW_INTERFACE_ALREADY_INITIALIZED`.
 
-Re-apply the same settings with `spiControllerSetParameters` whenever init returns anything
-other than success. This was observed on a Supernova, which reported the interface as already
+Re-apply the same settings with `SpiController.configure` whenever init returns anything
+other than success (the measurements below used the earlier `binhopulsar` and
+`binhosupernova` packages, where the calls were `spiControllerInit` and
+`spiControllerSetParameters`). This was observed on a Supernova, which reported the interface as already
 initialised on every attempt including the first after a power cycle. A freshly attached
 Pulsar reported success and applied the settings, so the fault presents as a difference
 between the adapters when it is really a difference in what init does once an interface is

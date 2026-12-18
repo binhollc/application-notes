@@ -25,7 +25,7 @@ reference utility that implements it against a Binho Pulsar or a Binho Supernova
 ## Quick start
 
 ```
-pip install binhopulsar
+pip install pycosmicsdk
 python assets/stm32_flash.py --bus i2c info
 python assets/stm32_flash.py --bus i2c flash assets/firmware/an0002_image_a.bin --address 0x08000000
 ```
@@ -34,7 +34,7 @@ With a serial terminal open on the ST-LINK virtual COM port at 115200 8N1, the b
 reports `IMAGE A` once a second. Flashing `an0002_image_b.bin` changes it to `IMAGE B`,
 which confirms the update took effect rather than only that the bytes matched.
 
-To drive a Supernova from its I3C port instead, install `binhosupernova` and add
+To drive a Supernova from its I3C port instead, add
 `--i2c-port i3c` to each command.
 
 Wiring, bus configuration and the full procedure are in the note. Note that the bootloader's
@@ -47,7 +47,7 @@ and are listed in AN2606.
 |---|---|
 | Target | NUCLEO-H503RB (STM32H503RB, device ID `0x474`) |
 | Adapter | Binho Pulsar rev C, firmware 4.4.0 |
-| Host | `binhopulsar` 1.2.0, Python 3.12 |
+| Host | `pycosmicsdk` 1.11.1 (results recorded with the earlier `binhopulsar` 1.2.0), Python 3.12 |
 | Also verified | Binho Supernova rev B driving I2C from its I3C port |
 
 Programming from the Supernova's dedicated I2C port is not covered by this revision. Other
