@@ -35,7 +35,7 @@ import time
 
 import pycosmicsdk as p
 
-TOOL_VERSION = "1.2"
+TOOL_VERSION = "1.3"
 
 ARP_ADDRESS = 0x61      # SMBus Device Default Address
 ARP_GET_UDID = 0x03     # general Get UDID: count 0x11, 16 UDID bytes, address, PEC
@@ -72,11 +72,23 @@ def open_one(serial, model):
     return p.Device.open(serial=serial) if serial else p.Device.open(model=model)
 
 
+def power_port(i3c, voltage_mv):
+    """Switch the I3C rail on, or run from the bus when an external pull-up already powers it."""
+    try:
+        i3c.set_voltage(voltage_mv=voltage_mv)
+        return f"{voltage_mv} mV"
+    except p.CosmicError as e:
+        if e.status_code.name != "FW_EXTERNAL_VOLTAGE_DETECTED":   # firmware 4.7.0 or later
+            raise
+        i3c.use_external_voltage()
+        return "external voltage"
+
+
 def open_port(args):
     """Open the Supernova, power the I3C port and bring the bus up."""
     dev = open_one(args.serial, p.DeviceModel.SUPERNOVA)
     i3c = dev.i3c()
-    i3c.set_voltage(voltage_mv=args.voltage_mv)
+    power = power_port(i3c, args.voltage_mv)
     # The rates apply to I3C traffic; the stretching mode sets its own SCL rate.
     i3c.bring_up(
         push_pull_rate=p.I3cPushPullRate.PUSH_PULL_1_MHZ_DC_40,
@@ -84,7 +96,7 @@ def open_port(args):
         i2c_open_drain_rate=p.I2cOpenDrainRate.STANDARD_MODE,
     )
     state = i3c.enable_i2c_clock_stretching(args.khz * 1000)
-    print(f"{dev.info.fw_version}  I3C port {args.voltage_mv} mV  "
+    print(f"{dev.info.fw_version}  I3C port {power}  "
           f"stretching on, SCL {state.frequency_hz} Hz")
     return dev, i3c
 
@@ -206,13 +218,13 @@ def cmd_handoff(args):
     dev = open_one(args.serial, p.DeviceModel.SUPERNOVA)
     i3c = dev.i3c()
     try:
-        i3c.set_voltage(voltage_mv=args.voltage_mv)
+        power = power_port(i3c, args.voltage_mv)
         i3c.bring_up(
             push_pull_rate=p.I3cPushPullRate.PUSH_PULL_1_MHZ_DC_40,
             open_drain_rate=p.I3cOpenDrainRate.OPEN_DRAIN_100_KHZ,
             i2c_open_drain_rate=p.I2cOpenDrainRate.STANDARD_MODE,
         )
-        print(f"{dev.info.fw_version}  I3C port {args.voltage_mv} mV (SMBus voltage)")
+        print(f"{dev.info.fw_version}  I3C port {power} (SMBus voltage)")
 
         def disec():
             try:
@@ -279,7 +291,7 @@ def main(argv=None):
     ap.add_argument("--serial", help="Supernova serial number, if more than one is connected")
     ap.add_argument("--voltage-mv", type=int, default=3300,
                     help="I3C port voltage; 1200-3300 selects the HV connector (default 3300)")
-    ap.add_argument("--khz", type=int, default=100, help="SCL rate, 10-1000 kHz; the adapter tops out near 750 kHz (default 100)")
+    ap.add_argument("--khz", type=int, default=100, help="SCL rate, 10-1000 kHz; the adapter tops out near 670 kHz (default 100)")
     sub = ap.add_subparsers(dest="cmd", required=True)
 
     r = sub.add_parser("read", help="read bytes, optionally after a register byte")
