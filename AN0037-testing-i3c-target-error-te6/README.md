@@ -1,6 +1,6 @@
 # AN0037: Testing MIPI I3C target error TE6, a target transmit monitoring error, with a Binho Supernova
 
-Revision 1.0. Measured on firmware 4.8.0 pre-release build 2196e57f with an NXP P3T1755 target on an
+Revision 1.0. Measured on firmware 4.8.0 with an NXP P3T1755 target on an
 FRDM-MCXN947.
 
 Pulls SDA low on one bit the target sends as 1 during a GETPID and reports error handling, GETSTATUS
@@ -20,7 +20,7 @@ thresholds, so the result is inconclusive; about 42 mA contention current was me
 
 | Item | Value |
 |---|---|
-| Controller | Binho Supernova, firmware 4.8.0 pre-release build 2196e57f, I3C HV port |
+| Controller | Binho Supernova, firmware 4.8.0, I3C HV port |
 | Target | NXP P3T1755 on an FRDM-MCXN947, 3.3 V bus, 2.2 kOhm pull-up on SDA |
-| Host | Linux, Python 3.14, pyCosmicSDK 1.11.1 with the error-injection pre-release build f55b3cb7 |
+| Host | Linux, Python 3.14, pyCosmicSDK 1.12.0 |
 | Result | next transfer after the STOP answered 20/20 at 1 MHz and 20/20 at 12.5 MHz; protocol-error bit clear 40/40 |
