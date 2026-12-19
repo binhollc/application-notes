@@ -1,0 +1,4 @@
+TE3, frame at 1 MHz, 3300 mV, target 0x08 (PID 0236152a0090), 20 rounds
+  0. GETSTATUS protocol-error bit before the frame: {'clear': 20}
+  1. first GETBCR after the frame: {'FW_I3C_NACK_ADDRESS': 20}; GETSTATUS protocol-error bit: {}
+  3. recovery (the frame's STOP, then ENTDAA): final GETBCR answered 20/20

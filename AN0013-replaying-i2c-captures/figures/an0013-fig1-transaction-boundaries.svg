@@ -3,7 +3,7 @@
 
   <!-- title -->
   <text x="0" y="14" font-size="12.5" font-weight="600" fill="#111827">The analyzer export has one row per byte and no STOP column,</text>
-  <text x="0" y="30" font-size="12.5" font-weight="600" fill="#111827">so a transaction boundary is recovered from the silence between bytes.</text>
+  <text x="0" y="30" font-size="12.5" font-weight="600" fill="#111827">so a transaction boundary is estimated from the silence between bytes.</text>
 
   <!-- ============ row 1: one phase ============ -->
   <text x="0" y="62" font-size="10.5" fill="#374151">One phase: bytes back to back</text>
@@ -64,9 +64,9 @@
     <text x="448" y="86" font-size="10" fill="#374151">8x the median</text>
     <text x="448" y="100" font-size="10" fill="#374151">inter-byte gap,</text>
     <text x="448" y="114" font-size="10" fill="#374151">about 760 us here.</text>
-    <text x="448" y="136" font-size="10" fill="#6B7280">Above it, a STOP.</text>
-    <text x="448" y="150" font-size="10" fill="#6B7280">Below it, the same</text>
-    <text x="448" y="164" font-size="10" fill="#6B7280">transaction continues.</text>
+    <text x="448" y="136" font-size="10" fill="#6B7280">Above it, read as a STOP.</text>
+    <text x="448" y="150" font-size="10" fill="#6B7280">Below it, read as the</text>
+    <text x="448" y="164" font-size="10" fill="#6B7280">same transaction.</text>
     <text x="448" y="186" font-size="10" fill="#374151">Measured per capture,</text>
     <text x="448" y="200" font-size="10" fill="#374151">so it follows bus speed.</text>
   </g>

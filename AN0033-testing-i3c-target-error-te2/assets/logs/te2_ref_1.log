@@ -1,0 +1,5 @@
+TE2 reference frame, frame at 1 MHz, 3300 mV, target 0x08 (PID 0236152a0090), 20 rounds
+  0. GETSTATUS protocol-error bit before the frame: {'clear': 20}
+  1. first GETBCR after the frame: {'answered': 20}; GETSTATUS protocol-error bit: {'clear': 20}
+  2. register 03h, written 6000h then 55a0h: {'holds 55a0h': 20}
+  3. recovery (the frame's STOP): final GETBCR answered 20/20
