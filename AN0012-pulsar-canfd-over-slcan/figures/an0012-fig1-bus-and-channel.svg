@@ -49,13 +49,21 @@
   <text x="320" y="143" text-anchor="middle" font-size="9" font-weight="600" fill="#1557F9">CANH</text>
   <text x="320" y="177" text-anchor="middle" font-size="9" font-weight="600" fill="#1557F9">CANL</text>
 
-  <!-- termination, bridging the two lines so it reads as a resistor across them -->
-  <path d="M320 148 L320 150" stroke="#1557F9" stroke-width="1.2"/>
-  <path d="M320 162 L320 164" stroke="#1557F9" stroke-width="1.2"/>
-  <rect x="296" y="150" width="48" height="12" rx="2" fill="#FFFFFF" stroke="#1557F9" stroke-width="1.2"/>
-  <text x="320" y="159" text-anchor="middle" font-size="8" font-weight="600" fill="#1557F9">120 &#937;</text>
+  <!-- termination: 120 ohm across the lines at each physical end -->
+  <path d="M252 148 L252 150" stroke="#1557F9" stroke-width="1.2"/>
+  <path d="M252 162 L252 164" stroke="#1557F9" stroke-width="1.2"/>
+  <rect x="228" y="150" width="48" height="12" rx="2" fill="#FFFFFF" stroke="#1557F9" stroke-width="1.2"/>
+  <text x="252" y="159" text-anchor="middle" font-size="8" font-weight="600" fill="#1557F9">120 &#937;</text>
+  <path d="M388 148 L388 150" stroke="#1557F9" stroke-width="1.2"/>
+  <path d="M388 162 L388 164" stroke="#1557F9" stroke-width="1.2"/>
+  <rect x="364" y="150" width="48" height="12" rx="2" fill="#FFFFFF" stroke="#1557F9" stroke-width="1.2"/>
+  <text x="388" y="159" text-anchor="middle" font-size="8" font-weight="600" fill="#1557F9">120 &#937;</text>
 
-  <text x="320" y="204" text-anchor="middle" font-size="9" fill="#6B7280">
+  <!-- common ground -->
+  <path d="M220 184 L420 184" stroke="#6B7280" stroke-width="1.2" stroke-dasharray="4 3"/>
+  <text x="320" y="196" text-anchor="middle" font-size="9" font-weight="600" fill="#6B7280">GND</text>
+
+  <text x="320" y="214" text-anchor="middle" font-size="9" fill="#6B7280">
     500 kbit/s arbitration, 2 Mbit/s data phase, both ends configured to match
   </text>
 
