@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 260" width="680" height="260" font-family="Inter, Helvetica, Arial, sans-serif">
+<rect width="680" height="260" fill="#FFFFFF"/>
+<line x1="130.0" y1="24" x2="130.0" y2="210" stroke="#E5E7EB" stroke-width="1"/>
+<text x="130.0" y="224" font-size="9" text-anchor="middle" fill="#6B7280">0</text>
+<line x1="215.0" y1="24" x2="215.0" y2="210" stroke="#E5E7EB" stroke-width="1"/>
+<text x="215.0" y="224" font-size="9" text-anchor="middle" fill="#6B7280">25</text>
+<line x1="300.0" y1="24" x2="300.0" y2="210" stroke="#E5E7EB" stroke-width="1"/>
+<text x="300.0" y="224" font-size="9" text-anchor="middle" fill="#6B7280">50</text>
+<line x1="385.0" y1="24" x2="385.0" y2="210" stroke="#E5E7EB" stroke-width="1"/>
+<text x="385.0" y="224" font-size="9" text-anchor="middle" fill="#6B7280">75</text>
+<line x1="470.0" y1="24" x2="470.0" y2="210" stroke="#E5E7EB" stroke-width="1"/>
+<text x="470.0" y="224" font-size="9" text-anchor="middle" fill="#6B7280">100</text>
+<line x1="555.0" y1="24" x2="555.0" y2="210" stroke="#E5E7EB" stroke-width="1"/>
+<text x="555.0" y="224" font-size="9" text-anchor="middle" fill="#6B7280">125</text>
+<line x1="640.0" y1="24" x2="640.0" y2="210" stroke="#E5E7EB" stroke-width="1"/>
+<text x="640.0" y="224" font-size="9" text-anchor="middle" fill="#6B7280">150</text>
+<text x="640" y="240" font-size="9" text-anchor="end" fill="#6B7280">read time per frame, ms (80x60 8-bit frame with CRC, 200 frames per row)</text>
+<text x="122" y="47" font-size="10" text-anchor="end" fill="#374151"><tspan font-weight="600">SDR</tspan> 12.5 MHz</text>
+<rect x="130" y="35" width="455.6" height="18" fill="#111827"/>
+<text x="590.6" y="48" font-size="9.5" fill="#111827">134 ms</text>
+<text x="122" y="77" font-size="10" text-anchor="end" fill="#374151"><tspan font-weight="600">SDR</tspan> 5 MHz</text>
+<rect x="130" y="65" width="459.0" height="18" fill="#111827"/>
+<text x="594.0" y="78" font-size="9.5" fill="#111827">135 ms</text>
+<text x="122" y="107" font-size="10" text-anchor="end" fill="#374151"><tspan font-weight="600">HDR-DDR</tspan> 12.5 MHz</text>
+<rect x="130" y="95" width="380.8" height="18" fill="#1557F9"/>
+<text x="515.8" y="108" font-size="9.5" fill="#111827">112 ms</text>
+<text x="122" y="137" font-size="10" text-anchor="end" fill="#374151"><tspan font-weight="600">HDR-DDR</tspan> 6.25 MHz</text>
+<rect x="130" y="125" width="384.2" height="18" fill="#1557F9"/>
+<text x="519.2" y="138" font-size="9.5" fill="#111827">113 ms</text>
+<text x="122" y="167" font-size="10" text-anchor="end" fill="#374151"><tspan font-weight="600">HDR-DDR</tspan> 5 MHz</text>
+<rect x="130" y="155" width="380.8" height="18" fill="#1557F9"/>
+<text x="515.8" y="168" font-size="9.5" fill="#111827">112 ms</text>
+<text x="122" y="197" font-size="10" text-anchor="end" fill="#374151"><tspan font-weight="600">HDR-DDR</tspan> 3.125 MHz</text>
+<rect x="130" y="185" width="414.8" height="18" fill="#1557F9"/>
+<text x="549.8" y="198" font-size="9.5" fill="#111827">122 ms</text>
+</svg>
