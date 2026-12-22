@@ -49,6 +49,7 @@ Every note is published in three places:
 | [AN0035](AN0035-testing-i3c-target-error-te4/) | Testing MIPI I3C target error TE4, a missing 7Eh/R during dynamic address assignment, with a Binho Supernova | 1.0 | [PDF](https://cdn.binho.io/application-notes/AN0035/AN0035.pdf) · [ZIP](https://cdn.binho.io/application-notes/AN0035/AN0035-assets.zip) |
 | [AN0036](AN0036-testing-i3c-target-error-te5/) | Testing MIPI I3C target error TE5, an illegally formatted CCC, with a Binho Supernova | 1.0 | [PDF](https://cdn.binho.io/application-notes/AN0036/AN0036.pdf) · [ZIP](https://cdn.binho.io/application-notes/AN0036/AN0036-assets.zip) |
 | [AN0037](AN0037-testing-i3c-target-error-te6/) | Testing MIPI I3C target error TE6, a target transmit monitoring error, with a Binho Supernova | 1.0 | [PDF](https://cdn.binho.io/application-notes/AN0037/AN0037.pdf) · [ZIP](https://cdn.binho.io/application-notes/AN0037/AN0037-assets.zip) |
+| [AN0038](AN0038-i3c-error-injection-campaign/) | Automated I3C target robustness testing with the Binho Supernova | 1.0 | [PDF](https://cdn.binho.io/application-notes/AN0038/AN0038.pdf) · [ZIP](https://cdn.binho.io/application-notes/AN0038/AN0038-assets.zip) |
 
 A note at revision 0.x is a draft: it is under internal review and is not published. A
 draft may carry a PDF in its folder so it can be read on paper, but that PDF is not the
