@@ -1,0 +1,220 @@
+target 0x08 PID 0236152a0090 BCR 03h, 109 cases, rates ['1', '12.5'], 20 rounds
+  te      TE0 7Fh/W                               1 MHz  first GETBCR  20/20  after recovery (hdr-exit)  20/20
+  te      TE0 7Fh/W                            12.5 MHz  first GETBCR  20/20  after recovery (hdr-exit)  20/20
+  te      TE0 7Eh/R                               1 MHz  first GETBCR  20/20  after recovery (hdr-exit)  20/20
+  te      TE0 7Eh/R                            12.5 MHz  first GETBCR  20/20  after recovery (hdr-exit)  20/20
+  te      TE1 GETBCR CCC parity                   1 MHz  first GETBCR  20/20  after recovery (hdr-exit)  20/20
+  te      TE1 GETBCR CCC parity                12.5 MHz  first GETBCR  20/20  after recovery (hdr-exit)  20/20
+  te      TE2 write data parity                   1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1100': 20}
+  te      TE2 write data parity                12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1100': 20}
+  te      TE3 ENTDAA address parity               1 MHz  first GETBCR   0/20  after recovery (daa)  20/20
+  te      TE3 ENTDAA address parity            12.5 MHz  first GETBCR   0/20  after recovery (daa)  20/20
+  te      TE4 ENTDAA 7Eh/W after Sr               1 MHz  first GETBCR   0/20  after recovery (daa)  20/20
+  te      TE4 ENTDAA 7Eh/W after Sr            12.5 MHz  first GETBCR   0/20  after recovery (daa)  20/20
+  te      TE5 GETBCR addressed with W             1 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  te      TE5 GETBCR addressed with W          12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  te      TE5 DISEC addressed with R              1 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  te      TE5 DISEC addressed with R           12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  te      TE6 GETPID SDA low                      1 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  te      TE6 GETPID SDA low                   12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  tbit    T-bit byte 0 inverted                   1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'0000': 20}
+  tbit    T-bit byte 0 inverted                12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'0000': 20}
+  tbit    T-bit byte 0 force_0                    1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}  [control (forced T-bit = correct parity)]
+  tbit    T-bit byte 0 force_0                 12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}  [control (forced T-bit = correct parity)]
+  tbit    T-bit byte 0 force_1                    1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'0000': 20}
+  tbit    T-bit byte 0 force_1                 12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'0000': 20}
+  stall   stall 10 us byte 0 bit 7                1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 10 us byte 0 bit 7             12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 0 bit 7               1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 0 bit 7            12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  spike   spike byte 0 bit 7                      1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'0000': 20}  other registers {'01h=08': 20}
+  spike   spike byte 0 bit 7                   12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'0000': 20}  other registers {'01h=08': 20}
+  stall   stall 10 us byte 0 bit 6                1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 10 us byte 0 bit 6             12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 0 bit 6               1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 0 bit 6            12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  spike   spike byte 0 bit 6                      1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'0000': 20}  other registers {'01h=08': 20}
+  spike   spike byte 0 bit 6                   12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'0000': 20}  other registers {'01h=08': 20}
+  stall   stall 10 us byte 0 bit 5                1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 10 us byte 0 bit 5             12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 0 bit 5               1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 0 bit 5            12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  spike   spike byte 0 bit 5                      1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'0000': 20}  other registers {'01h=08': 20}
+  spike   spike byte 0 bit 5                   12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'0000': 20}  other registers {'01h=08': 20}
+  stall   stall 10 us byte 0 bit 4                1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 10 us byte 0 bit 4             12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 0 bit 4               1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 0 bit 4            12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  spike   spike byte 0 bit 4                      1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'0000': 20}  other registers {'01h=08': 20}
+  spike   spike byte 0 bit 4                   12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'0000': 20}  other registers {'01h=08': 20}
+  stall   stall 10 us byte 0 bit 3                1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 10 us byte 0 bit 3             12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 0 bit 3               1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 0 bit 3            12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  spike   spike byte 0 bit 3                      1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'0000': 20}  other registers {'01h=08': 20}
+  spike   spike byte 0 bit 3                   12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'0000': 20}  other registers {'01h=08': 20}
+  stall   stall 10 us byte 0 bit 2                1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 10 us byte 0 bit 2             12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 0 bit 2               1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 0 bit 2            12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  spike   spike byte 0 bit 2                      1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'0000': 20}  other registers {'01h=08': 20}
+  spike   spike byte 0 bit 2                   12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'0000': 20}  other registers {'01h=08': 20}
+  stall   stall 10 us byte 0 bit 1                1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 10 us byte 0 bit 1             12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 0 bit 1               1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 0 bit 1            12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  spike   spike byte 0 bit 1                      1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'0000': 20}
+  spike   spike byte 0 bit 1                   12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'0000': 20}
+  stall   stall 10 us byte 0 bit 0                1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 10 us byte 0 bit 0             12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 0 bit 0               1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 0 bit 0            12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  spike   spike byte 0 bit 0                      1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'0800': 20}
+  spike   spike byte 0 bit 0                   12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'0800': 20}
+  tbit    T-bit byte 1 inverted                   1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1100': 20}
+  tbit    T-bit byte 1 inverted                12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1100': 20}
+  tbit    T-bit byte 1 force_0                    1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1100': 20}
+  tbit    T-bit byte 1 force_0                 12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1100': 20}
+  tbit    T-bit byte 1 force_1                    1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}  [control (forced T-bit = correct parity)]
+  tbit    T-bit byte 1 force_1                 12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}  [control (forced T-bit = correct parity)]
+  stall   stall 10 us byte 1 bit 7                1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 10 us byte 1 bit 7             12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 1 bit 7               1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 1 bit 7            12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  spike   spike byte 1 bit 7                      1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'0800': 20}
+  spike   spike byte 1 bit 7                   12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'0800': 20}
+  stall   stall 10 us byte 1 bit 6                1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 10 us byte 1 bit 6             12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 1 bit 6               1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 1 bit 6            12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  spike   spike byte 1 bit 6                      1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'0800': 20}
+  spike   spike byte 1 bit 6                   12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'0800': 20}
+  stall   stall 10 us byte 1 bit 5                1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 10 us byte 1 bit 5             12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 1 bit 5               1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 1 bit 5            12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  spike   spike byte 1 bit 5                      1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'0800': 20}
+  spike   spike byte 1 bit 5                   12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'0800': 20}
+  stall   stall 10 us byte 1 bit 4                1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 10 us byte 1 bit 4             12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 1 bit 4               1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 1 bit 4            12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  spike   spike byte 1 bit 4                      1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1890': 20}
+  spike   spike byte 1 bit 4                   12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1890': 20}
+  stall   stall 10 us byte 1 bit 3                1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 10 us byte 1 bit 3             12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 1 bit 3               1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 1 bit 3            12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  spike   spike byte 1 bit 3                      1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1000': 20}
+  spike   spike byte 1 bit 3                   12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1000': 20}
+  stall   stall 10 us byte 1 bit 2                1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 10 us byte 1 bit 2             12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 1 bit 2               1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 1 bit 2            12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  spike   spike byte 1 bit 2                      1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1000': 20}
+  spike   spike byte 1 bit 2                   12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1000': 20}
+  stall   stall 10 us byte 1 bit 1                1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 10 us byte 1 bit 1             12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 1 bit 1               1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 1 bit 1            12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  spike   spike byte 1 bit 1                      1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1000': 20}
+  spike   spike byte 1 bit 1                   12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1000': 20}
+  stall   stall 10 us byte 1 bit 0                1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 10 us byte 1 bit 0             12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 1 bit 0               1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 1 bit 0            12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  spike   spike byte 1 bit 0                      1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1190': 20}
+  spike   spike byte 1 bit 0                   12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1190': 20}
+  tbit    T-bit byte 2 inverted                   1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  tbit    T-bit byte 2 inverted                12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  tbit    T-bit byte 2 force_0                    1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  tbit    T-bit byte 2 force_0                 12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  tbit    T-bit byte 2 force_1                    1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}  [control (forced T-bit = correct parity)]
+  tbit    T-bit byte 2 force_1                 12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}  [control (forced T-bit = correct parity)]
+  stall   stall 10 us byte 2 bit 7                1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 10 us byte 2 bit 7             12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 2 bit 7               1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 2 bit 7            12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  spike   spike byte 2 bit 7                      1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1110': 20}
+  spike   spike byte 2 bit 7                   12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1110': 20}
+  stall   stall 10 us byte 2 bit 6                1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 10 us byte 2 bit 6             12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 2 bit 6               1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 2 bit 6            12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  spike   spike byte 2 bit 6                      1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1110': 20}
+  spike   spike byte 2 bit 6                   12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1110': 20}
+  stall   stall 10 us byte 2 bit 5                1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 10 us byte 2 bit 5             12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 2 bit 5               1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 2 bit 5            12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  spike   spike byte 2 bit 5                      1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1130': 20}
+  spike   spike byte 2 bit 5                   12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1130': 20}
+  stall   stall 10 us byte 2 bit 4                1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 10 us byte 2 bit 4             12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 2 bit 4               1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 2 bit 4            12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  spike   spike byte 2 bit 4                      1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  spike   spike byte 2 bit 4                   12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 10 us byte 2 bit 3                1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 10 us byte 2 bit 3             12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 2 bit 3               1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 2 bit 3            12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  spike   spike byte 2 bit 3                      1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  spike   spike byte 2 bit 3                   12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 10 us byte 2 bit 2                1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 10 us byte 2 bit 2             12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 2 bit 2               1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 2 bit 2            12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  spike   spike byte 2 bit 2                      1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  spike   spike byte 2 bit 2                   12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 10 us byte 2 bit 1                1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 10 us byte 2 bit 1             12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 2 bit 1               1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 2 bit 1            12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  spike   spike byte 2 bit 1                      1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  spike   spike byte 2 bit 1                   12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 10 us byte 2 bit 0                1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 10 us byte 2 bit 0             12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 2 bit 0               1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  stall   stall 100 us byte 2 bit 0            12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  spike   spike byte 2 bit 0                      1 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  spike   spike byte 2 bit 0                   12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20  register holds {'1120': 20}
+  sdalow  GETPID byte 0 bit 1                     1 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  sdalow  GETPID byte 0 bit 1                  12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  sdalow  GETPID byte 1 bit 5                     1 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  sdalow  GETPID byte 1 bit 5                  12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  sdalow  GETPID byte 1 bit 4                     1 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  sdalow  GETPID byte 1 bit 4                  12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  sdalow  GETPID byte 1 bit 2                     1 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  sdalow  GETPID byte 1 bit 2                  12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  sdalow  GETPID byte 1 bit 1                     1 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  sdalow  GETPID byte 1 bit 1                  12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  sdalow  GETPID byte 2 bit 4                     1 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  sdalow  GETPID byte 2 bit 4                  12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  sdalow  GETPID byte 2 bit 2                     1 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  sdalow  GETPID byte 2 bit 2                  12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  sdalow  GETPID byte 2 bit 0                     1 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  sdalow  GETPID byte 2 bit 0                  12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  sdalow  GETPID byte 3 bit 5                     1 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  sdalow  GETPID byte 3 bit 5                  12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  sdalow  GETPID byte 3 bit 3                     1 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  sdalow  GETPID byte 3 bit 3                  12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  sdalow  GETPID byte 3 bit 1                     1 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  sdalow  GETPID byte 3 bit 1                  12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  sdalow  GETPID byte 5 bit 7                     1 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  sdalow  GETPID byte 5 bit 7                  12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  sdalow  GETPID byte 5 bit 4                     1 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  sdalow  GETPID byte 5 bit 4                  12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  misc    ENTDAA without address                  1 MHz  first GETBCR   0/20  after recovery (daa)  20/20
+  misc    ENTDAA without address               12.5 MHz  first GETBCR   0/20  after recovery (daa)  20/20
+  misc    Target Reset Pattern                    1 MHz  first GETBCR  20/20  after recovery (daa)  20/20
+  misc    Target Reset Pattern                 12.5 MHz  first GETBCR  20/20  after recovery (daa)  20/20
+  misc    HDR Exit Pattern                        1 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  misc    HDR Exit Pattern                     12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  misc    private read ended after 1 byte         1 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  misc    private read ended after 1 byte      12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  misc    GETPID ended after 2 bytes              1 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  misc    GETPID ended after 2 bytes           12.5 MHz  first GETBCR  20/20  after recovery (none)  20/20
+  misc    DISEC broadcast, T-bit inverted         1 MHz  first GETBCR  20/20  after recovery (hdr-exit)  20/20
+  misc    DISEC broadcast, T-bit inverted      12.5 MHz  first GETBCR  20/20  after recovery (hdr-exit)  20/20
+218/218 rows recovered every round, 66 s
