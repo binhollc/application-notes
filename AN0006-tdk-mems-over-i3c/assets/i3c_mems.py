@@ -24,16 +24,19 @@ that are not listed here have not been exercised on hardware, and a profile
 written from a datasheet alone would be exactly the guess this tool exists to
 avoid.
 
-Requires the binhosupernova package and a Supernova with an I3C interface.
+Requires the pycosmicsdk package and a Supernova with an I3C interface.
+Run `python i3c_mems.py selftest` to check the tool without hardware.
 """
 
 import argparse
+import dataclasses
 import queue
+import re
 import sys
 import time
 from collections import Counter
 
-TOOL_VERSION = "1.2"
+TOOL_VERSION = "1.3"
 
 # --------------------------------------------------------------------------
 # Errors
@@ -98,37 +101,60 @@ class Bus:
     """A Supernova acting as I3C controller, with IBIs delivered to a queue."""
 
     def __init__(self, serial=None, verbose=False):
-        from binhosupernova.supernova import Supernova
-        self.device = Supernova()
+        import pycosmicsdk
+        self.sdk = pycosmicsdk
         self.serial = serial
         self.verbose = verbose
-        self._responses = queue.Queue()
+        self.device = None        # the open pycosmicsdk.Device
+        self.ctl = None           # its I3C controller
+        self.ccc = None           # and the controller's CCC interface
         self.ibis = queue.Queue()
         self.events = queue.Queue()
-        self._next_id = 0
-        self._opened = False
+        self.rates = None
 
     # -- lifecycle ---------------------------------------------------------
 
-    def open(self):
-        import binhosupernova
-        if not binhosupernova.getConnectedSupernovaDevicesList():
-            raise MemsError("no Supernova found on USB")
-        result = (self.device.open(serial=self.serial) if self.serial
-                  else self.device.open())
-        if result.get("opcode") != 0:
-            raise MemsError(f"could not open the Supernova: {result.get('message')}")
-        self._opened = True
-        result = self.device.onEvent(self._on_event)
-        if result.get("opcode") != 0:
-            raise MemsError(f"could not register the callback: {result.get('message')}")
+    def open(self, device=None):
+        """Open the adapter, or adopt `device`, an already open pycosmicsdk
+        Device, which is how the offline self-test runs on a fake adapter."""
+        sdk = self.sdk
+        if device is None:
+            try:
+                # Without --serial, open the first Supernova rather than the
+                # first Binho adapter of any kind.
+                device = (sdk.Device.open(serial=self.serial, timeout_ms=10000)
+                          if self.serial else
+                          sdk.Device.open(model=sdk.DeviceModel.SUPERNOVA,
+                                          timeout_ms=10000))
+            except sdk.DeviceNotFoundError:
+                raise MemsError("no Supernova found on USB" if not self.serial
+                                else f"no Supernova with serial {self.serial} "
+                                     f"found on USB (give the full serial number)")
+            except sdk.CosmicError as exc:
+                raise MemsError(f"could not open the Supernova: {exc}")
+        self.device = device
+        self.ctl = device.i3c()
+        self.ccc = self.ctl.ccc
+        from pycosmicsdk.notifications import Notification
+        device.subscribe(Notification, self._on_event)
 
     def close(self):
-        if self._opened:
+        if self.device is not None:
             try:
                 self.device.close()
             finally:
-                self._opened = False
+                self.device = None
+
+    def reopen(self):
+        """Open the adapter again after it reset, and restore the bus settings."""
+        try:
+            self.close()
+        except self.sdk.CosmicError:
+            pass                  # the handle died with the reset
+        self.open()
+        if self.rates:
+            push_pull, open_drain, drive, voltage_mv = self.rates
+            self.configure(voltage_mv, push_pull, open_drain, drive)
 
     def __enter__(self):
         self.open()
@@ -140,29 +166,37 @@ class Bus:
 
     # -- plumbing ----------------------------------------------------------
 
-    # A notification carries id 0. Only one kind of notification is an
-    # in-band interrupt, and the rest have to be kept out of the interrupt
-    # queue or they are counted as interrupts that never happened.
+    # Only one kind of notification is an in-band interrupt, and the rest have
+    # to be kept out of the interrupt queue or they are counted as interrupts
+    # that never happened. Notifications are kept as dicts with these command
+    # names, so the reports read as they did with the earlier SDK.
     IBI_NOTIFICATION = "I3C CONTROLLER IBI REQUEST NOTIFICATION"
+    HJ_NOTIFICATION = "I3C CONTROLLER HJ REQUEST NOTIFICATION"
 
-    def _on_event(self, response, system_message):
-        # Called from the SDK receive thread, so it must return promptly.
-        if response is None:
-            return
-        if isinstance(response, dict) and response.get("id") == 0:
-            response["_t"] = time.monotonic()
-            if response.get("command") == self.IBI_NOTIFICATION:
-                self.ibis.put(response)
-            else:
-                # Hot-join, target bus events, and anything the adapter emits
-                # when the bus is in trouble. Measured on the LSM6DSV: a
-                # misconfigured interrupt source produced about a thousand of
-                # these per second, with empty payloads and result codes the
-                # SDK has no name for, and counting them as interrupts said
-                # the part supported a feature it had not demonstrated.
-                self.events.put(response)
+    def _on_event(self, notification):
+        # Called from the SDK dispatcher thread, so it must return promptly.
+        from pycosmicsdk.notifications import (I3cHotJoinNotification,
+                                               I3cIbiNotification)
+        entry = {"_t": time.monotonic(),
+                 "result": status_name(getattr(notification, "result", None))}
+        if isinstance(notification, I3cIbiNotification):
+            entry.update(command=self.IBI_NOTIFICATION,
+                         target_address=notification.address,
+                         payload=(list(notification.payload)
+                                  if notification.accepted else []))
+            self.ibis.put(entry)
         else:
-            self._responses.put(response)
+            # Hot-join, target bus events, and anything the adapter emits
+            # when the bus is in trouble. Measured on the LSM6DSV: a
+            # misconfigured interrupt source produced about a thousand of
+            # these per second, with empty payloads and result codes the
+            # SDK has no name for, and counting them as interrupts said
+            # the part supported a feature it had not demonstrated.
+            entry.update(command=(self.HJ_NOTIFICATION
+                                  if isinstance(notification, I3cHotJoinNotification)
+                                  else type(notification).__name__),
+                         payload=list(notification.payload))
+            self.events.put(entry)
 
     def drain_events(self):
         """Return and clear the non-interrupt notifications seen so far."""
@@ -183,31 +217,41 @@ class Bus:
                  for (command, result), count in kinds.most_common(4)]
         return f"{len(seen)} non-interrupt notification(s): " + ", ".join(parts)
 
-    def call(self, method, *args, timeout=5.0, allowed=(), **kwargs):
-        """Send a request and block for the response carrying the same id."""
-        self._next_id = (self._next_id % 65534) + 1
-        request_id = self._next_id
-        submission = method(request_id, *args, **kwargs)
-        if submission.get("opcode") != 0:
-            raise MemsError(f"{method.__name__} rejected: {submission.get('message')}")
+    def _payload(self, value):
+        """The bytes a call returned, as a list, whatever type carried them."""
+        if isinstance(value, (bytes, bytearray)):
+            return list(value)
+        if isinstance(value, self.sdk.I3cGetMrlResult):
+            # GETMRL's wire layout: read length MSB first, then the IBI byte.
+            mrl = value.max_read_length
+            return [mrl >> 8, mrl & 0xFF] + (
+                [value.ibi_payload_size] if value.ibi_payload_size is not None
+                else [])
+        if isinstance(value, int) and not isinstance(value, bool):
+            return [value]
+        return []
 
-        deadline = time.monotonic() + timeout
-        while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise MemsError(f"{method.__name__}: no response in {timeout:g} s")
-            try:
-                response = self._responses.get(timeout=min(remaining, 0.2))
-            except queue.Empty:
-                continue
-            if response.get("id") != request_id:
-                continue          # a stale reply to an earlier, timed-out call
-            if self.verbose:
-                print(f"    <- {response}")
-            result = response.get("result")
-            if result not in (None, "SUCCESS") and result not in allowed:
-                raise MemsError(f"{method.__name__} -> {result}")
-            return response
+    def call(self, method, *args, allowed=(), **kwargs):
+        """Run one SDK call and return {"result", "payload", "value"}.
+
+        A refusal raises MemsError naming the status, unless the status is in
+        `allowed`, in which case it is returned as the result.
+        """
+        try:
+            value = method(*args, **kwargs)
+            result = "SUCCESS"
+        except self.sdk.CosmicError as exc:
+            result = status_name(exc.status_code)
+            if result not in allowed:
+                if self.verbose:
+                    print(f"    <- {method.__name__}: {result}")
+                raise MemsError(f"{method.__name__} -> {result}") from None
+            value = None
+        response = {"result": result, "payload": self._payload(value),
+                    "value": value}
+        if self.verbose:
+            print(f"    <- {method.__name__}: {response}")
+        return response
 
     def try_call(self, method, *args, **kwargs):
         """Return (ok, response_or_message) instead of raising.
@@ -220,29 +264,68 @@ class Bus:
         except MemsError as exc:
             return False, str(exc)
 
+    def enec(self, address):
+        return self.try_call(self.ccc.enec_direct, address, self.sdk.I3cEvent.IBI)
+
+    def disec(self, address):
+        return self.try_call(self.ccc.disec_direct, address, self.sdk.I3cEvent.IBI)
+
     # -- setup -------------------------------------------------------------
+
+    # Rate pairs the earlier SDK refused on the host before sending anything.
+    # pycosmicsdk sends them, so the refusal stays here: the rates sweep then
+    # reports these pairs as untested, as it always has.
+    INVALID_PAIRS = {
+        "PUSH_PULL_2_5_MHZ_10_DC": ("OPEN_DRAIN_4_17_MHZ",),
+        "PUSH_PULL_2_5_MHZ_15_DC": ("OPEN_DRAIN_4_17_MHZ",),
+        "PUSH_PULL_2_5_MHZ_20_DC": ("OPEN_DRAIN_4_17_MHZ",),
+        "PUSH_PULL_2_5_MHZ_25_DC": ("OPEN_DRAIN_2_MHZ", "OPEN_DRAIN_4_17_MHZ"),
+        "PUSH_PULL_3_125_MHZ_12_5_DC": ("OPEN_DRAIN_4_17_MHZ",),
+        "PUSH_PULL_3_125_MHZ_18_75_DC": ("OPEN_DRAIN_4_17_MHZ",),
+        "PUSH_PULL_3_125_MHZ_25_DC": ("OPEN_DRAIN_4_17_MHZ",),
+        "PUSH_PULL_3_125_MHZ_31_25_DC": ("OPEN_DRAIN_2_MHZ", "OPEN_DRAIN_4_17_MHZ"),
+        "PUSH_PULL_5_MHZ_40_DC": ("OPEN_DRAIN_4_17_MHZ",),
+        "PUSH_PULL_5_MHZ_50_DC": ("OPEN_DRAIN_2_MHZ", "OPEN_DRAIN_4_17_MHZ"),
+        "PUSH_PULL_6_25_MHZ_50_DC": ("OPEN_DRAIN_4_17_MHZ",),
+    }
+
+    def settings(self, push_pull, open_drain, drive):
+        """The pycosmicsdk keyword arguments for these rate and drive names.
+
+        The names on the command line are the ones the notes print, such as
+        PUSH_PULL_5_MHZ_50_DC and FAST_MODE. pycosmicsdk spells the same rates
+        PUSH_PULL_5_MHZ_DC_50 and the drive FAST, so both spellings are taken.
+        """
+        sdk = self.sdk
+        if open_drain in self.INVALID_PAIRS.get(push_pull, ()):
+            raise MemsError(f"{push_pull} with {open_drain}: invalid frequency pair")
+        legacy = re.fullmatch(r"(PUSH_PULL_[0-9_]+_[MK]HZ)_([0-9_]+)_DC", push_pull)
+        try:
+            return dict(
+                push_pull_rate=sdk.I3cPushPullRate[
+                    f"{legacy[1]}_DC_{legacy[2]}" if legacy else push_pull],
+                open_drain_rate=sdk.I3cOpenDrainRate[open_drain],
+                i2c_open_drain_rate=sdk.I2cOpenDrainRate.STANDARD_MODE,
+                drive_strength=sdk.I3cDriveStrength[drive.removesuffix("_MODE")])
+        except KeyError as exc:
+            raise MemsError(f"unknown rate or drive strength: {exc}")
 
     def configure(self, voltage_mv=3300, push_pull="PUSH_PULL_5_MHZ_50_DC",
                   open_drain="OPEN_DRAIN_1_MHZ", drive="FAST_MODE"):
-        from binhosupernova.commands.i3c.definitions import (
-            I3cPushPullTransferRate, I3cOpenDrainTransferRate, I2cTransferRate,
-            I3cDriveStrength)
-        try:
-            rates = (getattr(I3cPushPullTransferRate, push_pull),
-                     getattr(I3cOpenDrainTransferRate, open_drain),
-                     I2cTransferRate._100KHz,
-                     getattr(I3cDriveStrength, drive))
-        except AttributeError as exc:
-            raise MemsError(f"unknown rate or drive strength: {exc}")
-
-        self.call(self.device.setI3cVoltage, voltage_mv)
-        response = self.call(self.device.i3cControllerInit, *rates,
+        settings = self.settings(push_pull, open_drain, drive)
+        response = self.call(self.ctl.set_voltage, voltage_mv,
+                             allowed=("EXTERNAL_VOLTAGE_DETECTED",))
+        if response["result"] != "SUCCESS":
+            # Firmware 4.7.0 and later will not drive a rail that something
+            # else already powers, and says so. Use that supply instead.
+            self.call(self.ctl.use_external_voltage)
+        response = self.call(self.ctl.initialize, **settings,
                              allowed=("INTERFACE_ALREADY_INITIALIZED",))
-        if response.get("result") != "SUCCESS":
+        if response["result"] != "SUCCESS":
             # Init discards its arguments when the interface is already up, so
             # the settings have to be sent again or the previous run's rates
             # stay in force. This cost three bench sessions on AN0003.
-            self.call(self.device.i3cControllerSetParameters, *rates)
+            self.call(self.ctl.configure, **settings)
         self.rates = (push_pull, open_drain, drive, voltage_mv)
 
     ALLOW_INIT = ("I3C_BUS_INIT_NACK_RSTDAA", "I3C_BUS_INIT_NACK_SETDASA",
@@ -258,20 +341,19 @@ class Bus:
         same four lines around this call.
         """
         try:
-            self.call(self.device.i3cControllerInitBus, timeout=10.0,
-                      allowed=self.ALLOW_INIT)
+            self.call(self.ctl.init_bus, allowed=self.ALLOW_INIT)
         except MemsError as exc:
             if not recover or "BUS_TIMEOUT" not in str(exc):
                 raise
             self.power_cycle()
-            self.call(self.device.i3cControllerInitBus, timeout=10.0,
-                      allowed=self.ALLOW_INIT)
+            self.call(self.ctl.init_bus, allowed=self.ALLOW_INIT)
         return self.table()
 
     def table(self):
-        response = self.call(self.device.i3cControllerGetTargetDevicesTable,
-                             timeout=10.0)
-        return response.get("table") or []
+        # Dicts rather than I3cTargetInfo, so entries read as they always have:
+        # entry["dynamic_address"], entry["pid"], entry["bcr"], entry["dcr"].
+        response = self.call(self.ctl.get_device_table)
+        return [dataclasses.asdict(entry) for entry in response["value"]]
 
     # The adapter will not deliver an in-band interrupt from a target whose
     # declared maximum IBI payload is larger than this. Measured by sweeping
@@ -298,7 +380,7 @@ class Bus:
         told apart from target state: the controller holds it, because the
         controller is what has to expect the timestamp.
         """
-        ok, response = self.try_call(self.device.i3cGETXTIME, address)
+        ok, response = self.try_call(self.ccc.getxtime, address)
         payload = payload_of(response) if ok else None
         if payload and len(payload) > 1 and payload[1]:
             return self.IBI_TIMESTAMP_BYTES
@@ -306,7 +388,7 @@ class Bus:
 
     def ibi_payload_cap(self, address):
         """The target's own declared maximum IBI payload, or None."""
-        ok, response = self.try_call(self.device.i3cGETMRL, address)
+        ok, response = self.try_call(self.ccc.getmrl, address)
         payload = payload_of(response) if ok else None
         return payload[2] if payload and len(payload) > 2 else None
 
@@ -326,10 +408,10 @@ class Bus:
         before = self.ibi_payload_cap(address)
         if before is None or before <= allowed:
             return before, before, False
-        ok, response = self.try_call(self.device.i3cGETMRL, address)
+        ok, response = self.try_call(self.ccc.getmrl, address)
         payload = payload_of(response) if ok else None
         read_length = ((payload[0] << 8) | payload[1]) if payload and len(payload) > 1 else 0x0010
-        self.try_call(self.device.i3cDirectSETMRL, address, read_length, allowed)
+        self.try_call(self.ccc.setmrl_direct, address, read_length, ibi_length=allowed)
         after = self.ibi_payload_cap(address)
         return before, after, after != before
 
@@ -356,18 +438,16 @@ class Bus:
         returns registers 0x32 onward, byte for byte identical to reading them
         over SDR.
         """
-        from binhosupernova.commands.i3c.definitions import TransferMode
         if register == 0:
             raise MemsError("no register precedes 0x00 to aim the pointer with")
         # DDR transfers whole words, and a two byte read came back empty on
         # the bench while four bytes worked, so four is the practical floor.
         length = max(4, count + (count % 2))
-        self.call(self.device.i3cControllerRead, address,
-                  TransferMode.I3C_SDR, [register - 1], 1)
-        ok, response = self.try_call(self.device.i3cControllerHdrDdrRead,
+        self.call(self.ctl.sdr_read, address, 1, subaddress=bytes([register - 1]))
+        ok, response = self.try_call(self.ctl.hdr_ddr_read,
                                      address, self.HDR_DDR_READ_COMMAND, length)
         data = payload_of(response) if ok else None
-        self.try_call(self.device.i3cControllerTriggerHdrExitPattern)
+        self.try_call(self.ctl.hdr_exit_pattern)
         if not ok or data is None:
             raise MemsError(f"HDR-DDR read failed: "
                             f"{response.get('result') if isinstance(response, dict) else response}")
@@ -375,29 +455,23 @@ class Bus:
 
     def set_ibi_payload_cap(self, address, cap):
         """Put a target's declared maximum IBI payload back to a given value."""
-        ok, response = self.try_call(self.device.i3cGETMRL, address)
+        ok, response = self.try_call(self.ccc.getmrl, address)
         payload = payload_of(response) if ok else None
         read_length = ((payload[0] << 8) | payload[1]) if payload and len(payload) > 1 else 0x0010
-        self.try_call(self.device.i3cDirectSETMRL, address, read_length, cap)
+        self.try_call(self.ccc.setmrl_direct, address, read_length, ibi_length=cap)
         return self.ibi_payload_cap(address)
 
     def accept_ibis(self, address, payload_length=8):
-        from binhosupernova.commands.i3c.definitions import (
-            TargetType, TargetInterruptRequest, ControllerRoleRequest,
-            SetdasaConfiguration, SetaasaConfiguration, EntdaaConfiguration,
-            IBiTimestamp, PendingReadCapability)
+        """Have the controller accept this target's IBIs.
+
+        pycosmicsdk's target configuration carries no maximum IBI payload
+        length, so payload_length is no longer sent. It made no difference on
+        the bench anyway: see MAX_IBI_PAYLOAD.
+        """
         return self.try_call(
-            self.device.i3cControllerSetTargetDeviceConfiguration, address, {
-                "targetType": TargetType.I3C_DEVICE,
-                "IBIRequest": TargetInterruptRequest.ACCEPT_IBI,
-                "CRRequest": ControllerRoleRequest.REJECT_CRR,
-                "daaUseSETDASA": SetdasaConfiguration.DO_NOT_USE_SETDASA,
-                "daaUseSETAASA": SetaasaConfiguration.DO_NOT_USE_SETAASA,
-                "daaUseENTDAA": EntdaaConfiguration.USE_ENTDAA,
-                "ibiTimestampEnable": IBiTimestamp.DISABLE_IBIT,
-                "pendingReadCapability": PendingReadCapability.DISABLE_AUTOMATIC_READ,
-                "maxIbiPayloadLength": payload_length,
-            })
+            self.ctl.set_target_configuration, address,
+            self.sdk.I3cTargetConfiguration(ibi_request=True,
+                                            daa_use_entdaa=True))
 
     def enable_ibis(self, address, payload_length=8):
         """Configure the adapter to accept this target's interrupts, and make
@@ -437,16 +511,20 @@ class Bus:
         recovers an I3C peripheral that has stopped answering while system
         commands still work.
         """
-        ok, response = self.try_call(self.device.useExternalI3cVoltage)
-        code = response.get("result") if isinstance(response, dict) else str(response)
-        if not ok and "NOT_POWERED" in str(code):
-            self.try_call(self.device.resetDevice)
+        ok, response = self.try_call(self.ctl.use_external_voltage)
+        if not ok and "NOT_POWERED" in response:
+            # The reset drops the USB connection, so the adapter is opened
+            # again and the bus set up as it was.
+            self.try_call(self.device.reboot, self.sdk.ResetTarget.RUNTIME)
             time.sleep(3.0)
+            self.reopen()
             return False
         time.sleep(settle)
-        self.call(self.device.setI3cVoltage, voltage_mv)
+        response = self.call(self.ctl.set_voltage, voltage_mv,
+                             allowed=("EXTERNAL_VOLTAGE_DETECTED",))
         time.sleep(0.5)
-        return True
+        # Refused when an outside supply holds the rail up: nothing was cycled.
+        return response["result"] == "SUCCESS"
 
     def stop_ibis(self, address, attempts=4, settle=0.2, window=0.5):
         """Disable the target's IBI and confirm it actually stopped.
@@ -461,9 +539,8 @@ class Bus:
         Returns the number of attempts used, or None if the stream never
         stopped, so callers can report the retry rather than hide it.
         """
-        from binhosupernova.commands.i3c.definitions import DISEC
         for attempt in range(1, attempts + 1):
-            self.try_call(self.device.i3cDirectDISEC, address, [DISEC.DISINT])
+            self.disec(address)
             time.sleep(settle)
             self.drain_ibis()
             if not self.collect_ibis(window):
@@ -483,11 +560,10 @@ class Bus:
 
     def read_regs(self, address, register, count, profile):
         """Read `count` register files, honouring the profile's framing."""
-        from binhosupernova.commands.i3c.definitions import TransferMode
         width = profile.data_width
         wanted = profile.read_dummy + width * count
-        response = self.call(self.device.i3cControllerRead, address,
-                             TransferMode.I3C_SDR, [register], wanted)
+        response = self.call(self.ctl.sdr_read, address, wanted,
+                             subaddress=bytes([register]))
         raw = bytes(response.get("payload") or b"")
         if len(raw) < wanted:
             raise MemsError(f"short read at 0x{register:02X}: "
@@ -502,10 +578,9 @@ class Bus:
         return values[0], raw
 
     def write_reg(self, address, register, value, profile):
-        from binhosupernova.commands.i3c.definitions import TransferMode
-        data = list(int(value).to_bytes(profile.data_width, "little"))
-        return self.call(self.device.i3cControllerWrite, address,
-                         TransferMode.I3C_SDR, [register], data)
+        data = int(value).to_bytes(profile.data_width, "little")
+        return self.call(self.ctl.sdr_write, address, data,
+                         subaddress=bytes([register]))
 
     # -- IBI collection ----------------------------------------------------
 
@@ -1446,6 +1521,15 @@ def hex_bytes(data):
     return " ".join(f"{b:02X}" for b in data) if data else "(none)"
 
 
+def status_name(code):
+    """A pycosmicsdk status as the earlier SDK named it: FW_I3C_NACK_ADDRESS
+    is reported as I3C_NACK_ADDRESS, which is the name the notes print."""
+    if code is None:
+        return None
+    name = getattr(code, "name", None) or f"0x{int(code):04X}"
+    return name.removeprefix("FW_")
+
+
 def payload_of(response):
     if not isinstance(response, dict):
         return []
@@ -1500,7 +1584,7 @@ def settle_after_enumeration(bus, address, profile):
     they are not what fixes the PID.
     """
     for _ in range(2):
-        bus.try_call(bus.device.i3cGETPID, address)
+        bus.try_call(bus.ccc.getpid, address)
     for _ in range(2):
         try:
             bus.read_reg(address, profile.chip_id_register, profile)
@@ -1542,11 +1626,11 @@ def find_target(bus, profile=None):
 
 def probe_identity(bus, address, profile):
     results = []
-    ok, response = bus.try_call(bus.device.i3cGETPID, address)
+    ok, response = bus.try_call(bus.ccc.getpid, address)
     pid = payload_of(response) if ok else []
-    ok_bcr, response_bcr = bus.try_call(bus.device.i3cGETBCR, address)
+    ok_bcr, response_bcr = bus.try_call(bus.ccc.getbcr, address)
     bcr = (payload_of(response_bcr) or [None])[0]
-    ok_dcr, response_dcr = bus.try_call(bus.device.i3cGETDCR, address)
+    ok_dcr, response_dcr = bus.try_call(bus.ccc.getdcr, address)
     dcr = (payload_of(response_dcr) or [None])[0]
 
     if pid and profile.device_id_expected is not None:
@@ -1593,33 +1677,34 @@ def probe_length_limits(bus, address):
         return payload_of(response) if ok else None
 
     # ---- MWL, a single 16-bit value
-    before = get(bus.device.i3cGETMWL)
-    if before is None or len(before) < 2:
+    # pycosmicsdk returns MWL as one int, so the payload is [mwl].
+    before = get(bus.ccc.getmwl)
+    if not before:
         out.append(("SETMWL / GETMWL", UNDETERMINED, "GETMWL did not answer"))
     else:
-        original = (before[0] << 8) | before[1]
+        original = before[0]
         trial = 0x0040 if original != 0x0040 else 0x0020
-        bus.try_call(bus.device.i3cDirectSETMWL, address, trial)
-        after = get(bus.device.i3cGETMWL)
-        got = ((after[0] << 8) | after[1]) if after and len(after) > 1 else None
+        bus.try_call(bus.ccc.setmwl_direct, address, trial)
+        after = get(bus.ccc.getmwl)
+        got = after[0] if after else None
         if got == trial:
             out.append(("SETMWL / GETMWL", SUPPORTED,
                         f"{original} then set {trial} then {got}"))
         else:
             out.append(("SETMWL / GETMWL", NOT_IMPLEMENTED,
                         f"{original} unchanged after setting {trial}"))
-        bus.try_call(bus.device.i3cDirectSETMWL, address, original)
+        bus.try_call(bus.ccc.setmwl_direct, address, original)
 
     # ---- MRL, a 16-bit read length plus a maximum IBI payload byte
-    before = get(bus.device.i3cGETMRL)
+    before = get(bus.ccc.getmrl)
     if before is None or len(before) < 2:
         out.append(("SETMRL / GETMRL", UNDETERMINED, "GETMRL did not answer"))
         return out
     original = (before[0] << 8) | before[1]
     ibi_payload = before[2] if len(before) > 2 else None
     trial = 0x0020 if original != 0x0020 else 0x0010
-    bus.try_call(bus.device.i3cDirectSETMRL, address, trial, ibi_payload)
-    after = get(bus.device.i3cGETMRL)
+    bus.try_call(bus.ccc.setmrl_direct, address, trial, ibi_length=ibi_payload)
+    after = get(bus.ccc.getmrl)
     got = ((after[0] << 8) | after[1]) if after and len(after) > 1 else None
     detail = f"{original} then set {trial} then {got}"
     if ibi_payload is not None:
@@ -1628,7 +1713,7 @@ def probe_length_limits(bus, address):
                 SUPPORTED if got == trial else NOT_IMPLEMENTED,
                 detail if got == trial else
                 f"{original} unchanged after setting {trial}"))
-    bus.try_call(bus.device.i3cDirectSETMRL, address, original, ibi_payload)
+    bus.try_call(bus.ccc.setmrl_direct, address, original, ibi_length=ibi_payload)
     return out
 
 
@@ -1649,8 +1734,6 @@ def probe_group_address(bus, address, profile, group=0x20):
     the write must fail before SETGRPA, land after it, and fail again after
     RSTGRPA. Anything else is not a working group address.
     """
-    from binhosupernova.commands.i3c.definitions import TransferMode
-
     register = profile.scratch_register
     if register is None:
         return [("SETGRPA / RSTGRPA", UNDETERMINED,
@@ -1687,8 +1770,8 @@ def probe_group_address(bus, address, profile, group=0x20):
 
     def write_through_group():
         ok, _ = bus.try_call(
-            bus.device.i3cControllerWrite, group, TransferMode.I3C_SDR,
-            [register], list(trial.to_bytes(profile.data_width, "little")))
+            bus.ctl.sdr_write, group, trial.to_bytes(profile.data_width, "little"),
+            subaddress=bytes([register]))
         time.sleep(0.05)
         landed = bus.read_reg(address, register, profile)[0] == trial
         bus.write_reg(address, register, saved, profile)
@@ -1696,14 +1779,14 @@ def probe_group_address(bus, address, profile, group=0x20):
 
     try:
         before = write_through_group()
-        bus.try_call(bus.device.i3cDirectSETGRPA, address, group)
+        bus.try_call(bus.ccc.setgrpa_direct, address, group)
         during = write_through_group()
         try:
             bus.read_reg(group, profile.chip_id_register, profile)
             read_answers = True
         except MemsError:
             read_answers = False
-        bus.try_call(bus.device.i3cDirectRSTGRPA, address)
+        bus.try_call(bus.ccc.rstgrpa_direct, address)
         after = write_through_group()
     finally:
         bus.write_reg(address, register, saved, profile)
@@ -1729,7 +1812,7 @@ def probe_group_address(bus, address, profile, group=0x20):
 def probe_new_address(bus, address, profile):
     """SETNEWDA, with the old address as the negative control."""
     new = 0x0A if address != 0x0A else 0x0C
-    ok, response = bus.try_call(bus.device.i3cSETNEWDA, address, new)
+    ok, response = bus.try_call(bus.ccc.setnewda, old=address, new=new)
     if not ok:
         return [("SETNEWDA", UNDETERMINED, str(response))], address
 
@@ -1764,7 +1847,7 @@ def probe_hdr(bus, address, profile, bcr):
         out.append(("HDR modes", NOT_IMPLEMENTED,
                     "BCR bit 5 clear, so the target declares SDR only"))
 
-    ok, response = bus.try_call(bus.device.i3cGETCAPS, address)
+    ok, response = bus.try_call(bus.ccc.getcaps, address)
     caps = payload_of(response) if ok else []
     if caps:
         out.append(("GETHDRCAP (0x95)",
@@ -1813,10 +1896,10 @@ def probe_hdr(bus, address, profile, bcr):
                     else "the bus did not return to SDR"))
         return out
 
-    ok, response = bus.try_call(bus.device.i3cControllerHdrDdrRead,
+    ok, response = bus.try_call(bus.ctl.hdr_ddr_read,
                                 address, 0x80, 4)
     verdict = response.get("result") if ok else str(response)
-    bus.try_call(bus.device.i3cControllerTriggerHdrExitPattern)
+    bus.try_call(bus.ctl.hdr_exit_pattern)
     intact = True
     try:
         bus.read_reg(address, profile.chip_id_register, profile)
@@ -1838,13 +1921,13 @@ SETXTIME_DISABLE = 0xFF
 
 
 def timing_control_state(bus, address):
-    ok, response = bus.try_call(bus.device.i3cGETXTIME, address)
+    ok, response = bus.try_call(bus.ccc.getxtime, address)
     return payload_of(response) if ok else None
 
 
 def clear_timing_control(bus, address):
     """Turn timing control off and report whether it went."""
-    bus.try_call(bus.device.i3cDirectSETXTIME, address, SETXTIME_DISABLE, [])
+    bus.try_call(bus.ccc.setxtime_direct, address, SETXTIME_DISABLE)
     time.sleep(0.05)
     return timing_control_state(bus, address)
 
@@ -1875,7 +1958,7 @@ def probe_timing_exchange(bus, address):
     current = baseline
     verdict = None
     for subcommand in SUBCOMMANDS:
-        bus.try_call(bus.device.i3cDirectSETXTIME, address, subcommand, [])
+        bus.try_call(bus.ccc.setxtime_direct, address, subcommand)
         value = timing_control_state(bus, address)
         if value and value != current:
             verdict = ("SETXTIME / GETXTIME", SUPPORTED,
@@ -1911,15 +1994,14 @@ def probe_no_observable(bus, address):
     does, and the refusal AN0005's central finding rests on is the settled
     behaviour rather than the first one.
     """
-    from binhosupernova.commands.i3c.definitions import (
-        TransferDirection, I3cTargetResetDefByte)
+    sdk = bus.sdk
     out = []
     ATTEMPTS = 5
     for label, method, args in (
-            ("ENTAS0", bus.device.i3cDirectENTAS0, (address,)),
-            ("ENTAS1", bus.device.i3cDirectENTAS1, (address,)),
-            ("ENTAS2", bus.device.i3cDirectENTAS2, (address,)),
-            ("ENTAS3", bus.device.i3cDirectENTAS3, (address,))):
+            ("ENTAS0", bus.ccc.entas0_direct, (address,)),
+            ("ENTAS1", bus.ccc.entas1_direct, (address,)),
+            ("ENTAS2", bus.ccc.entas2_direct, (address,)),
+            ("ENTAS3", bus.ccc.entas3_direct, (address,))):
         refused = 0
         codes = []
         for _ in range(ATTEMPTS):
@@ -1938,15 +2020,15 @@ def probe_no_observable(bus, address):
             detail = (f"accepted {ATTEMPTS} of {ATTEMPTS} attempts; proving an "
                       f"activity state needs a current measurement")
         out.append((label, UNDETERMINED, detail))
-    bus.try_call(bus.device.i3cDirectRSTACT, address,
-                 I3cTargetResetDefByte.NO_RESET, TransferDirection.WRITE)
-    ok, response = bus.try_call(bus.device.i3cDirectRSTACT, address,
-                                I3cTargetResetDefByte.NO_RESET,
-                                TransferDirection.WRITE)
+    bus.try_call(bus.ccc.rstact_direct, address,
+                 sdk.I3cTargetResetDefByte.NO_RESET, sdk.I3cTransferDirection.WRITE)
+    ok, response = bus.try_call(bus.ccc.rstact_direct, address,
+                                sdk.I3cTargetResetDefByte.NO_RESET,
+                                sdk.I3cTransferDirection.WRITE)
     out.append(("RSTACT", UNDETERMINED,
                 f"returned {response.get('result') if ok else response}; "
                 f"no observable effect from the host side"))
-    ok, response = bus.try_call(bus.device.i3cGETMXDS, address)
+    ok, response = bus.try_call(bus.ccc.getmxds, address)
     if ok:
         out.append(("GETMXDS", UNDETERMINED,
                     f"answers {hex_bytes(payload_of(response))}; a part that "
@@ -1966,9 +2048,9 @@ def probe_control(bus, address, profile, table):
         return [("control: refusal reporting", UNDETERMINED,
                  "no free address to test against")]
     checks = []
-    ok, _ = bus.try_call(bus.device.i3cGETPID, empty)
+    ok, _ = bus.try_call(bus.ccc.getpid, empty)
     checks.append(not ok)
-    ok, _ = bus.try_call(bus.device.i3cDirectSETMWL, empty, 64)
+    ok, _ = bus.try_call(bus.ccc.setmwl_direct, empty, 64)
     checks.append(not ok)
     try:
         bus.read_reg(empty, profile.chip_id_register, profile)
@@ -2018,7 +2100,6 @@ def interrupt_rate(notifications):
 
 def probe_ibi(bus, address, profile, seconds=3.0):
     """Enable, count, decode, disable. The rate is checked against the ODR."""
-    from binhosupernova.commands.i3c.definitions import ENEC, DISEC
     out = []
     bus.quiesce(address)
     bus.accept_ibis(address)
@@ -2062,7 +2143,7 @@ def probe_ibi(bus, address, profile, seconds=3.0):
     # sees nothing. Measured on the LSM6DSV, which reports its full 60 Hz
     # through cmd_ibi and reported zero here for exactly this reason.
     bus.drain_ibis(settle=0.05)
-    ok, response = bus.try_call(bus.device.i3cDirectENEC, address, [ENEC.ENINT])
+    ok, response = bus.enec(address)
     started = time.monotonic()
     got = bus.collect_ibis(seconds,
                            on_each=lambda _n: profile.clear_interrupt(bus, address))
@@ -2135,7 +2216,6 @@ def probe_reset(bus, address, profile):
     single attempt reports whichever happened that run and two consecutive
     runs disagree. A count is a measurement where one attempt was a coin toss.
     """
-    from binhosupernova.commands.i3c.definitions import DISEC
     ATTEMPTS = 3
     released = 0
     last = []
@@ -2146,8 +2226,8 @@ def probe_reset(bus, address, profile):
                 break
             address = table[0]["dynamic_address"]
             settle_after_enumeration(bus, address, profile)
-        bus.try_call(bus.device.i3cDirectDISEC, address, [DISEC.DISINT])
-        ok, response = bus.try_call(bus.device.i3cRSTDAA)
+        bus.disec(address)
+        ok, response = bus.try_call(bus.ccc.rstdaa)
         if not ok:
             return [("RSTDAA", UNDETERMINED, str(response))]
         last = [entry["dynamic_address"] for entry in bus.table()]
@@ -2212,7 +2292,7 @@ def cmd_scan(args):
             # for the same part.
             pid = entry["pid"]
             for _ in range(3):
-                ok, response = bus.try_call(bus.device.i3cGETPID, address)
+                ok, response = bus.try_call(bus.ccc.getpid, address)
                 if ok and payload_of(response):
                     pid = payload_of(response)
             cached = list(entry["pid"])
@@ -2258,19 +2338,19 @@ def cmd_identify(args):
         print(f"{profile.name}  ({profile.vendor}, {profile.kind})")
         print(f"  dynamic address 0x{address:02X}\n")
 
-        ok, response = bus.try_call(bus.device.i3cGETPID, address)
+        ok, response = bus.try_call(bus.ccc.getpid, address)
         pid = payload_of(response)
         print(f"  PID {hex_bytes(pid)}")
         for label, value in decode_pid(pid):
             print(f"    {label:28s} {value}")
 
-        ok, response = bus.try_call(bus.device.i3cGETBCR, address)
+        ok, response = bus.try_call(bus.ccc.getbcr, address)
         bcr = (payload_of(response) or [0])[0]
         print(f"\n  BCR 0x{bcr:02X}")
         for label, value in decode_bcr(bcr):
             print(f"    {label:32s} {value}")
 
-        ok, response = bus.try_call(bus.device.i3cGETDCR, address)
+        ok, response = bus.try_call(bus.ccc.getdcr, address)
         dcr = (payload_of(response) or [0])[0]
         print(f"\n  DCR 0x{dcr:02X}"
               + ("   pressure sensor, per the MIPI DCR registry"
@@ -2356,7 +2436,6 @@ def cmd_stream(args):
 
 
 def cmd_ibi(args):
-    from binhosupernova.commands.i3c.definitions import ENEC, DISEC
     profile = make_profile(args.device, latched=args.latched)
     with open_bus(args) as bus:
         address, _ = find_target(bus, profile)
@@ -2374,7 +2453,7 @@ def cmd_ibi(args):
             print(f"  the target declared a {declared} byte interrupt payload "
                   f"and was asked for {fitted}, which is what the adapter takes")
         bus.drain_ibis(settle=0.05)
-        bus.try_call(bus.device.i3cDirectENEC, address, [ENEC.ENINT])
+        bus.enec(address)
 
         shown = [0]
 
@@ -2424,7 +2503,6 @@ def cmd_ibi(args):
 
 def cmd_wake(args):
     """Arm a motion interrupt and report each one as it arrives."""
-    from binhosupernova.commands.i3c.definitions import ENEC, DISEC
     profile = make_profile(args.device, latched=args.latched)
     with open_bus(args) as bus:
         address, _ = find_target(bus, profile)
@@ -2444,7 +2522,7 @@ def cmd_wake(args):
         print(f"\n  {prompt.upper()}. Listening for {args.seconds:g} s.\n")
 
         bus.drain_ibis(settle=0.05)
-        bus.try_call(bus.device.i3cDirectENEC, address, [ENEC.ENINT])
+        bus.enec(address)
         got = []
         started = time.monotonic()
         end = started + args.seconds
@@ -2467,7 +2545,7 @@ def cmd_wake(args):
             if len(batch) / 0.2 > 200:
                 print("  interrupt rate looks like a storm; disarming")
                 break
-        bus.try_call(bus.device.i3cDirectDISEC, address, [DISEC.DISINT])
+        bus.disec(address)
         elapsed = time.monotonic() - started
 
         print(f"\n  {len(got)} wake-up interrupt(s) in {elapsed:.1f} s")
@@ -2697,6 +2775,107 @@ def cmd_rates(args):
 # --------------------------------------------------------------------------
 
 
+def cmd_selftest(args):
+    """Drive the Bus against pycosmicsdk's fake adapter. No hardware needed.
+
+    Checks the parts of the port the bench cannot see go wrong quietly: the
+    rate names the notes print, the fallbacks in configure, register framing,
+    the GETMRL layout the IBI payload code reads, how a refusal is reported,
+    and that interrupts and other notifications land in separate queues.
+    """
+    import pycosmicsdk as sdk
+    from pycosmicsdk.testing import FakeAdapter, i3c_hot_join, i3c_ibi
+    code = sdk.StatusCode
+    fake = FakeAdapter()
+    bus = Bus()
+    bus.open(device=fake.open())
+    try:
+        # Rate names: the legacy spelling the notes print, and the new one.
+        s = bus.settings("PUSH_PULL_3_125_MHZ_31_25_DC", "OPEN_DRAIN_1_MHZ", "FAST_MODE")
+        assert s["push_pull_rate"] is sdk.I3cPushPullRate.PUSH_PULL_3_125_MHZ_DC_31_25
+        assert s["drive_strength"] is sdk.I3cDriveStrength.FAST
+        assert bus.settings("PUSH_PULL_12_5_MHZ_DC_50", "OPEN_DRAIN_4_17_MHZ",
+                            "STANDARD_MODE")["drive_strength"] is sdk.I3cDriveStrength.STANDARD
+        for bad in (("PUSH_PULL_5_MHZ_50_DC", "OPEN_DRAIN_2_MHZ", "FAST_MODE"),
+                    ("PUSH_PULL_9_MHZ_50_DC", "OPEN_DRAIN_1_MHZ", "FAST_MODE")):
+            try:
+                bus.settings(*bad)
+                raise AssertionError(f"accepted {bad}")
+            except MemsError:
+                pass
+
+        # configure: an externally powered rail, and a bus already up.
+        fake.fails("i3c_set_bus_voltage", code.FW_EXTERNAL_VOLTAGE_DETECTED, times=1)
+        bus.call(bus.ctl.initialize, **s)
+        bus.configure(3300, "PUSH_PULL_5_MHZ_50_DC", "OPEN_DRAIN_1_MHZ", "FAST_MODE")
+        assert len(fake.calls_to("i3c_use_external_voltage")) == 1
+        assert len(fake.calls_to("i3c_set_parameters")) == 1
+        assert (fake.calls_to("i3c_set_parameters")[0].args[0]
+                == sdk.I3cPushPullRate.PUSH_PULL_5_MHZ_DC_50.value)
+
+        # Enumeration, and a profile found by its chip id.
+        pid = bytes.fromhex("07701051a000")
+        fake.returns("i3c_get_device_table", [sdk.I3cTargetInfo(
+            static_address=0x47, dynamic_address=0x08, pid=pid, bcr=0x06,
+            dcr=0x62, max_read_length=0, max_write_length=0, ibi_payload_size=0)])
+        profile = make_profile("bmp585", latched=False)
+        fake.returns("i3c_sdr_read", bytes([profile.chip_id_expected]))
+        address, entry = find_target(bus, profile)
+        assert address == 0x08 and entry["pid"] == pid and entry["bcr"] == 0x06
+
+        # Framing: two dummy bytes, then 16-bit little-endian values.
+        framed = type("P", (), {"data_width": 2, "read_dummy": 2})()
+        fake.returns("i3c_sdr_read", bytes([0xAA, 0xBB, 0x43, 0x00, 0x34, 0x12]))
+        values, _ = bus.read_regs(0x08, 0x00, 2, framed)
+        assert values == [0x0043, 0x1234], values
+        fake.returns("i3c_sdr_read", b"\x43")
+        try:
+            bus.read_regs(0x08, 0x00, 1, framed)
+            raise AssertionError("short read accepted")
+        except MemsError:
+            pass
+        bus.write_reg(0x08, 0x36, 0x5A, profile)
+        assert bytes([0x36]) in fake.calls_to("i3c_sdr_write")[-1].args
+        assert b"\x5a" in fake.calls_to("i3c_sdr_write")[-1].args
+
+        # GETMRL keeps its wire layout, so the IBI payload code reads byte 2.
+        fake.returns("i3c_ccc_getmrl", (0x0100, 10))
+        assert bus.ibi_payload_cap(0x08) == 10
+        fake.returns("i3c_ccc_getxtime", bytes(4))
+        before, _, _ = bus.fit_ibi_payload(0x08)
+        assert before == 10 and fake.calls_to("i3c_ccc_setmrl_direct")
+
+        # A refusal names the status as the notes print it.
+        fake.fails("i3c_ccc_getpid", code.FW_I3C_NACK_ADDRESS, times=1)
+        ok, message = bus.try_call(bus.ccc.getpid, 0x30)
+        assert not ok and message.endswith("-> I3C_NACK_ADDRESS"), message
+        ok, response = bus.try_call(bus.ccc.getbcr, 0x08)
+        assert ok and response["result"] == "SUCCESS" and payload_of(response) == [0]
+
+        # Interrupts and other notifications go to separate queues.
+        bus.drain_ibis()
+        fake.publish(i3c_ibi(address=0x08, payload=b"\x01\x02"))
+        fake.publish(i3c_hot_join(dynamic_address=0x09))
+        ibi = bus.ibis.get(timeout=1)
+        assert ibi["target_address"] == 0x08 and payload_of(ibi) == [1, 2]
+        assert ibi["command"] == Bus.IBI_NOTIFICATION
+        assert bus.ibis.empty()
+        assert bus.drain_events()[0]["command"] == Bus.HJ_NOTIFICATION
+        assert bus.enec(0x08)[0] and bus.disec(0x08)[0]
+
+        # The ToF driver's transport rides on the same Bus.
+        from tof_device import Tmf8829
+        tof = Tmf8829(bus, address=0x41)
+        fake.returns("i3c_sdr_read", b"\x80\x01\x02")
+        assert tof.version() == (0x80, 0x01, 0x02)
+        assert tof.write_u16(0x10, 0x1234)
+        assert b"\x34\x12" in fake.calls_to("i3c_sdr_write")[-1].args
+    finally:
+        bus.close()
+    print("selftest: ok")
+    return 0
+
+
 def build_parser():
     parent = argparse.ArgumentParser(add_help=False)
     add_session_options(parent, visible=False)
@@ -2775,6 +2954,9 @@ def build_parser():
 
     sub = add("reset", cmd_reset, "soft reset the part and re-enumerate")
     add_device(sub)
+
+    add("selftest", cmd_selftest, "check this tool against a fake adapter, "
+                                  "without hardware")
 
     sub = add("power-cycle", cmd_power_cycle,
               "drop the bus rail and bring it back, then re-enumerate")

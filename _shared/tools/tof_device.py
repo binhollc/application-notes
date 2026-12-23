@@ -35,8 +35,6 @@ from __future__ import annotations
 
 import time
 
-from binhosupernova.commands.i3c.definitions import TransferMode
-
 from i3c_mems import MemsError, payload_of
 from tof_frame import (MODES, FRAME_HEADER_SIZE, Frame, Mode, PRE_HEADER_SIZE,
                        decode, frame_size, stitch)
@@ -216,16 +214,16 @@ class Tmf8829:
         status register rather than at the FIFO itself.
         """
         ok, response = self.bus.try_call(
-            self.bus.device.i3cControllerRead, self.address,
-            TransferMode.I3C_SDR, [register], count)
+            self.bus.ctl.sdr_read, self.address, count,
+            subaddress=bytes([register]))
         if not ok:
             return b""
         return bytes(payload_of(response) or b"")
 
     def write(self, register: int, values) -> bool:
         ok, response = self.bus.try_call(
-            self.bus.device.i3cControllerWrite, self.address,
-            TransferMode.I3C_SDR, [register], list(values))
+            self.bus.ctl.sdr_write, self.address, bytes(values),
+            subaddress=bytes([register]))
         code = response.get("result") if isinstance(response, dict) else response
         return ok and code == "SUCCESS"
 
@@ -428,14 +426,11 @@ class Tmf8829:
         read of the same registers, so the swap here is not an endianness
         preference, it is what makes the two paths return the same bytes.
         """
-        from binhosupernova.commands.i3c.definitions import TransferMode  # noqa: F401
-
         length = count + count % 2          # DDR moves whole words
         ok, response = self.bus.try_call(
-            self.bus.device.i3cControllerHdrDdrRead, self.address, command,
-            length)
+            self.bus.ctl.hdr_ddr_read, self.address, command, length)
         data = bytes(payload_of(response) or b"") if ok else b""
-        self.bus.try_call(self.bus.device.i3cControllerTriggerHdrExitPattern)
+        self.bus.try_call(self.bus.ctl.hdr_exit_pattern)
         if len(data) < count:
             raise MemsError(f"HDR-DDR read returned {len(data)} of {count} bytes")
         return bytes(data[index ^ 1] for index in range(len(data)))[:count]
