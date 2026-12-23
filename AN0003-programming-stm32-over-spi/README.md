@@ -25,7 +25,7 @@ that implements it against a Binho Pulsar.
 ## Quick start
 
 ```
-pip install binhopulsar
+pip install pycosmicsdk
 python assets/stm32_flash.py --bus spi --reset-via cs info
 python assets/stm32_flash.py --bus spi --reset-via cs flash assets/firmware/an0003_image_a.bin --address 0x08000000
 ```
@@ -52,7 +52,7 @@ reads. Section 5.6 of the note gives the framing that works.
 |---|---|
 | Target | NUCLEO-H503RB (STM32H503RB, device ID `0x474`) |
 | Adapter | Binho Pulsar rev C, firmware 4.4.0 |
-| Host | `binhopulsar` 1.2.0, Python 3.12 |
+| Host | `pycosmicsdk` 1.11.1 (results recorded with the earlier `binhopulsar` 1.2.0), Python 3.12 |
 | Interface | SPI2, mode 0, NRST and BOOT0 driven from spare chip selects |
 
 A Binho Supernova rev B was verified on the same wiring, completing the same cycles and the
